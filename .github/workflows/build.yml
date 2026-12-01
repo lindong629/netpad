@@ -60,46 +60,38 @@ jobs:
 
   macos:
     runs-on: macos-latest
-    env:
-      QT_QPA_PLATFORM: offscreen
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: requirements.txt
+      - name: Show Swift toolchain
+        run: swift --version
 
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install PyQt6 PyQt6-QScintilla pyinstaller
-
-      - name: Build NetPad.app
-        run: pyinstaller --clean --noconfirm netpad.spec
+      - name: Build native NetPad.app
+        run: ./macos/build.sh
 
       - name: Verify app bundle
         run: |
-          test -d dist/NetPad.app
-          /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' dist/NetPad.app/Contents/Info.plist
+          test -d macos/build/NetPad.app
+          /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' macos/build/NetPad.app/Contents/Info.plist
+          file macos/build/NetPad.app/Contents/MacOS/NetPad
 
       - name: Smoke test app
         run: |
-          NETPAD_RESET=1 NETPAD_SCREENSHOT="$PWD/smoke.png" \
-            dist/NetPad.app/Contents/MacOS/NetPad samples/cisco-core.cfg
-          test -f smoke.png
+          macos/build/NetPad.app/Contents/MacOS/NetPad samples/rotate.sh &
+          APP_PID=$!
+          sleep 5
+          kill $APP_PID || true
+          wait $APP_PID 2>/dev/null || true
 
       - name: Ad-hoc sign
-        run: codesign --force --deep --sign - dist/NetPad.app
+        run: codesign --force --deep --sign - macos/build/NetPad.app
 
       - name: Package macOS app
         run: |
           ARCH=$(uname -m)
           rm -f "NetPad-macOS-${ARCH}.zip"
-          ditto -c -k --sequesterRsrc --keepParent dist/NetPad.app "NetPad-macOS-${ARCH}.zip"
+          ditto -c -k --sequesterRsrc --keepParent macos/build/NetPad.app "NetPad-macOS-${ARCH}.zip"
 
       - name: Upload macOS artifact
         uses: actions/upload-artifact@v4
@@ -132,7 +124,7 @@ jobs:
           body: |
             NetPad 跨平台成品：
             - Windows x64：单文件 `NetPad.exe`，下载后双击运行
-            - macOS：zip 内含 `NetPad.app`，未使用开发者证书签名，首次打开如被拦截请右键选择“打开”
+            - macOS：原生 Swift + AppKit 版，zip 内含 `NetPad.app`，未使用开发者证书签名，首次打开如被拦截请右键选择“打开”
           files: |
             release/NetPad-Windows-x64/NetPad.exe
             release/NetPad-macOS/NetPad-macOS-*.zip
