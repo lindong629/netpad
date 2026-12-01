@@ -38,6 +38,7 @@ final class EditorPane: NSObject, NSTextViewDelegate {
     }
     var onStateChange: (() -> Void)?
     var onSelectionChange: (() -> Void)?
+    var onDropFile: ((URL) -> Void)?
     var tabWidth = 4
     var showLineNumbers = true {
         didSet {
@@ -78,6 +79,7 @@ final class EditorPane: NSObject, NSTextViewDelegate {
         scrollView.frame = NSRect(x: 48, y: 0, width: container.bounds.width - 48, height: container.bounds.height)
 
         textView.delegate = self
+        textView.tabWidth = CGFloat(tabWidth)
         textView.minSize = NSSize(width: 0, height: 0)
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.isVerticallyResizable = true
@@ -111,6 +113,7 @@ final class EditorPane: NSObject, NSTextViewDelegate {
             self?.onSelectionChange?()
         }
         textView.onScroll = { [weak self] in self?.ruler.needsDisplay = true }
+        textView.onDropFile = { [weak self] url in self?.onDropFile?(url) }
         NotificationCenter.default.addObserver(
             self, selector: #selector(scrollChanged),
             name: NSView.boundsDidChangeNotification, object: scrollView.contentView
@@ -278,7 +281,7 @@ final class EditorPane: NSObject, NSTextViewDelegate {
     // MARK: - 选区与行
 
     var selectedRanges: [NSRange] {
-        textView.selectedRanges.map { $0.rangeValue }
+        textView.logicalRanges
     }
 
     func selectedOrAllRange() -> NSRange {
@@ -288,9 +291,11 @@ final class EditorPane: NSObject, NSTextViewDelegate {
     }
 
     func selectedLineRange() -> NSRange {
-        let selection = textView.selectedRange()
-        let first = textView.lineIndex.lineNumber(at: selection.location) - 1
-        let last = textView.lineIndex.lineNumber(at: max(selection.location + max(0, selection.length - 1), selection.location)) - 1
+        let selections = textView.logicalRanges
+        let firstLocation = selections.map { $0.location }.min() ?? textView.selectedRange().location
+        let lastLocation = selections.map { $0.length > 0 ? $0.location + $0.length - 1 : $0.location }.max() ?? firstLocation
+        let first = textView.lineIndex.lineNumber(at: firstLocation) - 1
+        let last = textView.lineIndex.lineNumber(at: max(lastLocation, firstLocation)) - 1
         let start = textView.lineRange(forLine: first)
         let endLine = textView.lineRange(forLine: last)
         var end = endLine.location + endLine.length
@@ -307,12 +312,34 @@ final class EditorPane: NSObject, NSTextViewDelegate {
     // MARK: - 大小写
 
     func convertCase(upper: Bool) {
-        let ranges = selectedRanges
+        convertCase(mode: upper ? .upper : .lower)
+    }
+
+    enum CaseMode { case upper, lower, title, camel }
+
+    func convertCase(mode: CaseMode) {
+        var ranges = selectedRanges
+        if ranges.isEmpty || ranges.allSatisfy({ $0.length == 0 }) {
+            let line = selectedLineRange()
+            if line.length > 0 {
+                ranges = [NSRange(location: line.location, length: line.length)]
+            }
+        }
         guard !ranges.isEmpty else { return }
         let source = textView.string as NSString
         let replacements = ranges.map { range -> (NSRange, String) in
             let value = source.substring(with: range)
-            return (range, upper ? value.uppercased() : value.lowercased())
+            let converted: String
+            switch mode {
+            case .upper: converted = value.uppercased()
+            case .lower: converted = value.lowercased()
+            case .title: converted = value.capitalized
+            case .camel:
+                let parts = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .components(separatedBy: CharacterSet(charactersIn: "_- ")).filter { !$0.isEmpty }
+                converted = parts.isEmpty ? value : parts[0].lowercased() + parts.dropFirst().map { $0.capitalized }.joined()
+            }
+            return (range, converted)
         }
         applyReplacementTuples(replacements, selectResults: true)
     }
@@ -419,7 +446,7 @@ final class EditorPane: NSObject, NSTextViewDelegate {
 
     func trimTrailingWhitespace() {
         let full = textView.string as NSString
-        let range = selectedOrAllRange()
+        let range = selectedLineRange()
         let value = full.substring(with: range).components(separatedBy: "\n")
             .map { $0.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression) }
             .joined(separator: "\n")
@@ -428,7 +455,7 @@ final class EditorPane: NSObject, NSTextViewDelegate {
 
     func addLineNumbers(start: Int, padding: Int) {
         let full = textView.string as NSString
-        let range = selectedOrAllRange()
+        let range = selectedLineRange()
         var lines = full.substring(with: range).components(separatedBy: "\n")
         let trailing = lines.last == "" ? "\n" : ""
         if lines.last == "" { lines.removeLast() }
@@ -441,12 +468,106 @@ final class EditorPane: NSObject, NSTextViewDelegate {
 
     func addAffix(prefix: String, suffix: String) {
         let full = textView.string as NSString
-        let range = selectedOrAllRange()
+        let range = selectedLineRange()
         var lines = full.substring(with: range).components(separatedBy: "\n")
         let trailing = lines.last == "" ? "\n" : ""
         if lines.last == "" { lines.removeLast() }
         lines = lines.map { prefix + $0 + suffix }
         replace(range, with: lines.joined(separator: "\n") + trailing)
+    }
+
+    func appendToLines(_ suffix: String, addSpace: Bool) -> Int {
+        guard !suffix.isEmpty else { return 0 }
+        let full = textView.string as NSString
+        let range = selectedLineRange()
+        var lines = full.substring(with: range).components(separatedBy: "\n")
+        let trailing = lines.last == "" ? "\n" : ""
+        if lines.last == "" { lines.removeLast() }
+        var count = 0
+        let updated = lines.map { line -> String in
+            if line.trimmingCharacters(in: .whitespaces).isEmpty { return line }
+            count += 1
+            let separator = (!addSpace || line.isEmpty || line.hasSuffix(" ") || line.hasSuffix("\t")) ? "" : " "
+            return line + separator + suffix
+        }
+        replace(range, with: updated.joined(separator: "\n") + trailing)
+        return count
+    }
+
+    func filterLines(keyword: String, invert: Bool = false, regex: Bool = false) {
+        guard !keyword.isEmpty else { return }
+        let full = textView.string as NSString
+        let range = selectedLineRange()
+        var lines = full.substring(with: range).components(separatedBy: "\n")
+        let trailing = lines.last == "" ? "\n" : ""
+        if lines.last == "" { lines.removeLast() }
+        let pattern = regex ? try? NSRegularExpression(pattern: keyword) : nil
+        let kept = lines.filter { line in
+            let hit: Bool
+            if let pattern { hit = pattern.firstMatch(in: line, range: NSRange(location: 0, length: (line as NSString).length)) != nil }
+            else { hit = line.range(of: keyword, options: .caseInsensitive) != nil }
+            return hit != invert
+        }
+        replace(range, with: kept.joined(separator: "\n") + trailing)
+    }
+
+    func stripLeadingWhitespace() {
+        let full = textView.string as NSString
+        let range = selectedLineRange()
+        let lines = full.substring(with: range).components(separatedBy: "\n")
+        replace(range, with: lines.map { $0.replacingOccurrences(of: "^\\s+", with: "", options: .regularExpression) }.joined(separator: "\n"))
+    }
+
+    func reverseLines() {
+        let full = textView.string as NSString
+        let range = selectedLineRange()
+        var lines = full.substring(with: range).components(separatedBy: "\n")
+        let trailing = lines.last == "" ? "\n" : ""
+        if lines.last == "" { lines.removeLast() }
+        replace(range, with: lines.reversed().joined(separator: "\n") + trailing)
+    }
+
+    func tabsToSpaces(width: Int) {
+        let text = textView.string
+        guard text.contains("\t") else { return }
+        let space = String(repeating: " ", count: max(1, width))
+        replace(NSRange(location: 0, length: (text as NSString).length), with: text.replacingOccurrences(of: "\t", with: space))
+    }
+
+    func spacesToTabs(width: Int) {
+        let text = textView.string
+        guard !text.contains("\t"), text.contains(" ") else { return }
+        let width = max(1, width)
+        let lines = text.components(separatedBy: "\n").map { line -> String in
+            let leading = String(line.prefix { $0 == " " })
+            let tabs = String(repeating: "\t", count: leading.count / width)
+            let rest = String(repeating: " ", count: leading.count % width)
+            return tabs + rest + line.dropFirst(leading.count)
+        }
+        replace(NSRange(location: 0, length: (text as NSString).length), with: lines.joined(separator: "\n"))
+    }
+
+    // MARK: - 列操作
+
+    func columnInsert(_ text: String) {
+        let ranges = selectedRanges
+        guard ranges.count > 1 else { return }
+        let edits = ranges.map { (NSRange(location: $0.location, length: 0), text) }
+        applyReplacementTuples(edits, selectResults: false)
+    }
+
+    func columnDelete() {
+        let ranges = selectedRanges
+        guard ranges.count > 1, ranges.contains(where: { $0.length > 0 }) else { return }
+        let edits = ranges.map { ($0, "") }
+        applyReplacementTuples(edits, selectResults: false)
+    }
+
+    func columnFill(_ text: String) {
+        let ranges = selectedRanges
+        guard ranges.count > 1, ranges.contains(where: { $0.length > 0 }) else { return }
+        let edits = ranges.map { ($0, text) }
+        applyReplacementTuples(edits, selectResults: false)
     }
 
     func toggleComment() {

@@ -12,6 +12,7 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
     static let findID = NSToolbarItem.Identifier("netpad.find")
 
     let tabView = NSTabView()
+    let tabStrip = TabStripView()
     let findBar = FindBar()
     let statusBar = NSView()
     private let statusLine = NSTextField(labelWithString: "行 1，列 1")
@@ -51,6 +52,7 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
         setupContent()
         setupToolbar()
         wireFindBar()
+        wireTabStrip()
         newTab()
         window.center()
     }
@@ -66,7 +68,7 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
         window?.contentView = root
 
         tabView.translatesAutoresizingMaskIntoConstraints = false
-        tabView.tabViewType = .topTabsBezelBorder
+        tabView.tabViewType = .noTabsNoBorder
         tabView.drawsBackground = true
         tabView.delegate = self
 
@@ -74,7 +76,8 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
 
         buildStatusBar()
 
-        let stack = NSStackView(views: [tabView, findBar, statusBar])
+        tabStrip.translatesAutoresizingMaskIntoConstraints = false
+        let stack = NSStackView(views: [tabStrip, tabView, findBar, statusBar])
         stack.orientation = .vertical
         stack.alignment = .width
         stack.spacing = 0
@@ -85,6 +88,8 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
             stack.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             stack.topAnchor.constraint(equalTo: root.topAnchor),
             stack.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            tabStrip.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            tabStrip.heightAnchor.constraint(equalToConstant: 30),
             tabView.widthAnchor.constraint(equalTo: stack.widthAnchor),
             findBar.widthAnchor.constraint(equalTo: stack.widthAnchor),
             statusBar.widthAnchor.constraint(equalTo: stack.widthAnchor),
@@ -232,6 +237,7 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
         pane.showLineNumbers = appDelegate?.showLineNumbers ?? true
         pane.onStateChange = { [weak self] in self?.paneStateChanged() }
         pane.onSelectionChange = { [weak self] in self?.updateStatus() }
+        pane.onDropFile = { [weak self] url in self?.openDroppedFile(url) }
         let item = NSTabViewItem(identifier: pane)
         item.label = pane.displayName
         item.view = pane.container
@@ -244,6 +250,106 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
         window?.makeFirstResponder(pane.textView)
         paneStateChanged()
         return pane
+    }
+
+    private func wireTabStrip() {
+        tabStrip.onSelect = { [weak self] index in
+            guard let self, index >= 0, index < self.tabView.numberOfTabViewItems else { return }
+            self.tabView.selectTabViewItem(at: index)
+            self.paneStateChanged()
+            if let pane = self.currentPane { self.window?.makeFirstResponder(pane.textView) }
+        }
+        tabStrip.onClose = { [weak self] index in
+            guard let self, index >= 0, index < self.panes.count else { return }
+            self.removePane(self.panes[index])
+        }
+        tabStrip.onMenu = { [weak self] index in self?.tabContextMenu(index: index) }
+    }
+
+    func tabContextMenu(index: Int) -> NSMenu? {
+        guard index >= 0, index < panes.count else { return nil }
+        let pane = panes[index]
+        let menu = NSMenu(title: "标签页")
+        let rename = NSMenuItem(title: "重命名…", action: #selector(renameTabAction(_:)), keyEquivalent: "")
+        rename.target = self
+        rename.representedObject = index
+        rename.isEnabled = pane.url != nil
+        menu.addItem(rename)
+
+        let directory = NSMenuItem(title: "打开当前目录", action: #selector(openTabDirectoryAction(_:)), keyEquivalent: "")
+        directory.target = self
+        directory.representedObject = index
+        directory.isEnabled = pane.url != nil
+        menu.addItem(directory)
+
+        let copy = NSMenuItem(title: "复制文件路径", action: #selector(copyTabPathAction(_:)), keyEquivalent: "")
+        copy.target = self
+        copy.representedObject = index
+        copy.isEnabled = pane.url != nil
+        menu.addItem(copy)
+
+        menu.addItem(NSMenuItem.separator())
+        let close = NSMenuItem(title: "关闭标签页", action: #selector(closeTabIndexAction(_:)), keyEquivalent: "")
+        close.target = self
+        close.representedObject = index
+        menu.addItem(close)
+        return menu
+    }
+
+    @objc private func renameTabAction(_ sender: NSMenuItem) {
+        guard let index = sender.representedObject as? Int, index < panes.count,
+              let oldURL = panes[index].url else { return }
+        let alert = NSAlert()
+        alert.messageText = "重命名文件"
+        alert.informativeText = "文件会在磁盘上同步改名。"
+        let field = NSTextField(string: oldURL.lastPathComponent)
+        field.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
+        alert.accessoryView = field
+        alert.addButton(withTitle: "重命名")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != oldURL.lastPathComponent else { return }
+        let newURL = oldURL.deletingLastPathComponent().appendingPathComponent(name)
+        guard !FileManager.default.fileExists(atPath: newURL.path) else {
+            showInlineError("目标文件已存在")
+            return
+        }
+        do {
+            try FileManager.default.moveItem(at: oldURL, to: newURL)
+            panes[index].url = newURL
+            paneStateChanged()
+        } catch { showError(error) }
+    }
+
+    @objc private func openTabDirectoryAction(_ sender: NSMenuItem) {
+        guard let index = sender.representedObject as? Int, index < panes.count,
+              let url = panes[index].url else { return }
+        NSWorkspace.shared.open(url.deletingLastPathComponent())
+    }
+
+    @objc private func copyTabPathAction(_ sender: NSMenuItem) {
+        guard let index = sender.representedObject as? Int, index < panes.count,
+              let url = panes[index].url else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.path, forType: .string)
+    }
+
+    @objc private func closeTabIndexAction(_ sender: NSMenuItem) {
+        guard let index = sender.representedObject as? Int, index < panes.count else { return }
+        removePane(panes[index])
+    }
+
+    func openDroppedFile(_ url: URL) {
+        guard let pane = currentPane else { _ = newTab(url: url); return }
+        if pane.url == nil && !pane.isDirty && pane.textView.string.isEmpty {
+            do {
+                try pane.load(url: url)
+                paneStateChanged()
+            } catch { showError(error) }
+        } else {
+            _ = newTab(url: url)
+        }
     }
 
     private func removePane(_ pane: EditorPane) {
@@ -268,6 +374,12 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
         paneStateChanged()
     }
 
+    func focusCurrentEditor() {
+        if let pane = currentPane {
+            window?.makeFirstResponder(pane.textView)
+        }
+    }
+
     func closeCurrentTab() {
         if let pane = currentPane { removePane(pane) }
     }
@@ -290,6 +402,10 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
            let item = popup.itemArray.first(where: { ($0.representedObject as? String) == pane.language.rawValue }) {
             popup.select(item)
         }
+        let selected = tabView.indexOfTabViewItem(tabView.selectedTabViewItem ?? NSTabViewItem())
+        tabStrip.reload(labels: panes.map { $0.displayName + ($0.isDirty ? " •" : "") },
+                        selected: max(0, selected),
+                        enabledPaths: panes.map { $0.url != nil })
         columnButton?.state = pane.textView.columnModeEnabled ? .on : .off
         wrapButton?.state = pane.wrapLines ? .on : .off
         updateStatus()
@@ -475,6 +591,26 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
     @objc func findNextAction(_ sender: Any?) { findNext(backwards: false) }
     @objc func findPreviousAction(_ sender: Any?) { findNext(backwards: true) }
 
+    func currentFindCount() -> Int {
+        guard let pane = currentPane, !findBar.query.isEmpty else { return 0 }
+        let text = pane.textView.string
+        let full = NSRange(location: 0, length: (text as NSString).length)
+        if findBar.usesRegex || findBar.wholeWord, let regex = searchRegex() {
+            return regex.numberOfMatches(in: text, range: full)
+        }
+        var count = 0
+        var range = full
+        while range.length > 0 {
+            let found = (text as NSString).range(of: findBar.query, options: simpleOptions(), range: range)
+            if found.location == NSNotFound { break }
+            count += 1
+            let next = found.location + max(1, found.length)
+            if next >= full.length { break }
+            range = NSRange(location: next, length: full.length - next)
+        }
+        return count
+    }
+
     private func updateFindCount() {
         guard let pane = currentPane, !findBar.query.isEmpty else {
             findBar.statusLabel.stringValue = ""
@@ -570,6 +706,10 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
     func toggleColumnMode() {
         guard let pane = currentPane else { return }
         pane.textView.columnModeEnabled.toggle()
+        let selected = tabView.indexOfTabViewItem(tabView.selectedTabViewItem ?? NSTabViewItem())
+        tabStrip.reload(labels: panes.map { $0.displayName + ($0.isDirty ? " •" : "") },
+                        selected: max(0, selected),
+                        enabledPaths: panes.map { $0.url != nil })
         columnButton?.state = pane.textView.columnModeEnabled ? .on : .off
     }
 
@@ -650,6 +790,86 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
     @objc func copyColumnAction(_ sender: Any?) { currentPane?.copyColumn() }
     @objc func convertToMultiCursorAction(_ sender: Any?) { currentPane?.convertToMultiCursor() }
 
+    @objc func titleCaseAction(_ sender: Any?) { currentPane?.convertCase(mode: .title) }
+
+    @objc func appendToLinesAction(_ sender: Any?) {
+        let alert = NSAlert()
+        alert.messageText = "在选中行末追加"
+        alert.informativeText = "对选中的每一行（含当前行）末尾追加文本，空行自动跳过。"
+        let field = NSTextField(string: "")
+        field.placeholderString = "要追加的内容"
+        let space = NSButton(checkboxWithTitle: "自动补一个空格", target: nil, action: nil)
+        space.state = .on
+        let stack = NSStackView(views: [field, space])
+        stack.orientation = .vertical
+        stack.spacing = 8
+        stack.frame = NSRect(x: 0, y: 0, width: 320, height: 56)
+        field.widthAnchor.constraint(equalToConstant: 320).isActive = true
+        alert.accessoryView = stack
+        alert.addButton(withTitle: "确定")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        _ = currentPane?.appendToLines(field.stringValue, addSpace: space.state == .on)
+        paneStateChanged()
+    }
+
+    @objc func filterLinesAction(_ sender: Any?) {
+        let alert = NSAlert()
+        alert.messageText = "过滤选中行"
+        let field = NSTextField(string: "")
+        field.placeholderString = "包含的文本或正则"
+        let regex = NSButton(checkboxWithTitle: "使用正则", target: nil, action: nil)
+        let invert = NSButton(checkboxWithTitle: "反向（删除匹配行）", target: nil, action: nil)
+        let stack = NSStackView(views: [field, regex, invert])
+        stack.orientation = .vertical
+        stack.spacing = 6
+        stack.frame = NSRect(x: 0, y: 0, width: 320, height: 76)
+        field.widthAnchor.constraint(equalToConstant: 320).isActive = true
+        alert.accessoryView = stack
+        alert.addButton(withTitle: "确定")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        currentPane?.filterLines(keyword: field.stringValue, invert: invert.state == .on, regex: regex.state == .on)
+        paneStateChanged()
+    }
+
+    @objc func reverseLinesAction(_ sender: Any?) { currentPane?.reverseLines(); paneStateChanged() }
+    @objc func stripLeadingAction(_ sender: Any?) { currentPane?.stripLeadingWhitespace(); paneStateChanged() }
+    @objc func tabsToSpacesAction(_ sender: Any?) { currentPane?.tabsToSpaces(width: appDelegate?.tabWidth ?? 4); paneStateChanged() }
+    @objc func spacesToTabsAction(_ sender: Any?) { currentPane?.spacesToTabs(width: appDelegate?.tabWidth ?? 4); paneStateChanged() }
+
+    @objc func columnInsertAction(_ sender: Any?) {
+        textPrompt(title: "在列选区插入", message: "文本会插入到每一行选区起点。") { [weak self] value in
+            self?.currentPane?.columnInsert(value)
+            self?.paneStateChanged()
+        }
+    }
+
+    @objc func columnDeleteAction(_ sender: Any?) {
+        currentPane?.columnDelete()
+        paneStateChanged()
+    }
+
+    @objc func columnFillAction(_ sender: Any?) {
+        textPrompt(title: "填充列选区", message: "用输入文本替换每一行的列选区。") { [weak self] value in
+            self?.currentPane?.columnFill(value)
+            self?.paneStateChanged()
+        }
+    }
+
+    private func textPrompt(title: String, message: String, completion: @escaping (String) -> Void) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        let field = NSTextField(string: "")
+        field.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
+        alert.accessoryView = field
+        alert.addButton(withTitle: "确定")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        completion(field.stringValue)
+    }
+
     @objc func addLineNumbersAction(_ sender: Any?) {
         let alert = NSAlert()
         alert.messageText = "批量添加行号"
@@ -693,6 +913,7 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
     func applyPreferences(tabWidth: Int, wrapLines: Bool, showLineNumbers: Bool) {
         for pane in panes {
             pane.tabWidth = tabWidth
+            pane.textView.tabWidth = CGFloat(tabWidth)
             pane.wrapLines = wrapLines
             pane.showLineNumbers = showLineNumbers
             pane.applyTheme()
@@ -748,9 +969,16 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
     @objc func aboutAction(_ sender: Any?) {
         NSApp.orderFrontStandardAboutPanel(options: [
             .applicationName: "NetPad",
-            .applicationVersion: appDelegate?.version ?? "0.9.18",
+            .applicationVersion: appDelegate?.version ?? "0.9.19",
             .credits: NSAttributedString(string: "NetPad 原生 macOS 版\nSwift + AppKit + NSTextView\n网络工程师的轻量纯文本编辑器")
         ])
+    }
+
+    private func showInlineError(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: "好")
+        if let window { alert.beginSheetModal(for: window) { _ in } } else { alert.runModal() }
     }
 
     func showError(_ error: Error) {
@@ -776,7 +1004,7 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
             )
         }
         let index = tabView.indexOfTabViewItem(tabView.selectedTabViewItem ?? NSTabViewItem())
-        return SessionSnapshot(tabs: tabs, selected: max(0, index), version: appDelegate?.version ?? "0.9.18")
+        return SessionSnapshot(tabs: tabs, selected: max(0, index), version: appDelegate?.version ?? "0.9.19")
     }
 
     func restore(_ snapshot: SessionSnapshot) {

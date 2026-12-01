@@ -1,7 +1,8 @@
 # NetPad — 网络工程师的 Notepad++（macOS / Windows）
 
-一个用 Python + PyQt6 + QScintilla 写的跨平台纯文本编辑器，专门为网络工程师的日常场景做减法与加法：
-打开设备配置、日志、Python/YAML/Shell 脚本，看高亮、按列改、按行改，不联网、不加载大插件。
+一个面向网络工程师的纯文本编辑器，专注于设备配置、日志与脚本的查看和批量修改：高亮、按列改、按行改，不联网、不加载大插件。
+
+> 从 0.9.19 起，macOS 版为原生 **Swift + AppKit** 实现（源码在 `macos/`，无需 Python）；Windows 版仍使用 Python + PyQt6 + QScintilla。
 
 ---
 
@@ -127,6 +128,18 @@
 
 ## 2. 直接运行（开发模式）
 
+### macOS 原生版
+
+```bash
+cd netpad_app/macos
+./build.sh
+open build/NetPad.app
+```
+
+需要 Xcode Command Line Tools；最低 macOS 13，按当前机器架构编译。
+
+### Windows / Python 版
+
 ```bash
 cd netpad_app
 python3 -m venv .venv
@@ -134,20 +147,20 @@ python3 -m venv .venv
 .venv/bin/python main.py
 ```
 
-需要 Python 3.9+（实测 macOS 27 / Python 3.14 正常）。
+Windows 版需要 Python 3.9+。
 
 ---
 
 ## 3. 打包成独立程序
 
-### macOS（生成 NetPad.app）
+### macOS（生成原生 NetPad.app）
 
 ```bash
-cd netpad_app
-./build_macos.sh
+cd netpad_app/macos
+./build.sh
 ```
 
-产物：`netpad_app/dist/NetPad.app`，双击即可运行，可拖进「应用程序」。
+产物：`netpad_app/macos/build/NetPad.app`，双击即可运行，可拖进「应用程序」。
 首次打开若被 Gatekeeper 拦截：右键 → 打开，或执行
 `xattr -dr com.apple.quarantine dist/NetPad.app`。
 

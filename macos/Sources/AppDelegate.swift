@@ -2,7 +2,7 @@ import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var controllers: [MainWindowController] = []
-    let version = "0.9.18"
+    let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.9.19"
     var tabWidth = 4
     var wrapLines = true
     var showLineNumbers = true
@@ -22,6 +22,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = MainWindowController(appDelegate: self)
         controllers.append(controller)
         controller.showWindow(nil)
+        controller.window?.makeKeyAndOrderFront(nil)
+        controller.focusCurrentEditor()
+        for arg in CommandLine.arguments.dropFirst() where !arg.hasPrefix("-") {
+            let url = URL(fileURLWithPath: arg)
+            if FileManager.default.fileExists(atPath: url.path) { pendingOpenURLs.append(url) }
+        }
         if !pendingOpenURLs.isEmpty {
             controller.openURLs(pendingOpenURLs)
             pendingOpenURLs.removeAll()
@@ -29,6 +35,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             controller.restore(session)
         }
         NSApp.activate(ignoringOtherApps: true)
+        if ProcessInfo.processInfo.environment["NETPAD_AUTOTEST"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                let result = AutoTest.run(controller: controller)
+                try? result.write(toFile: "/tmp/netpad_autotest.txt", atomically: true, encoding: .utf8)
+                NSApp.terminate(nil)
+            }
+        }
         sessionTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
             self?.saveAllSessions()
         }
@@ -145,13 +158,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         main.addItem(editItem)
         let editMenu = NSMenu(title: "编辑")
         editItem.submenu = editMenu
-        editMenu.addItem(item("撤销", Selector(("undo:")) , "z"))
-        editMenu.addItem(item("重做", Selector(("redo:")), "Z"))
+        editMenu.addItem(item("撤销", Selector(("undo:")) , "z", useResponder: true))
+        editMenu.addItem(item("重做", Selector(("redo:")), "Z", useResponder: true))
         editMenu.addItem(NSMenuItem.separator())
-        editMenu.addItem(item("剪切", Selector(("cut:")), "x"))
-        editMenu.addItem(item("复制", Selector(("copy:")), "c"))
-        editMenu.addItem(item("粘贴", Selector(("paste:")), "v"))
-        editMenu.addItem(item("删除", Selector(("delete:")), ""))
+        editMenu.addItem(item("剪切", Selector(("cut:")), "x", useResponder: true))
+        editMenu.addItem(item("复制", Selector(("copy:")), "c", useResponder: true))
+        editMenu.addItem(item("粘贴", Selector(("paste:")), "v", useResponder: true))
+        editMenu.addItem(item("删除", Selector(("delete:")), "", useResponder: true))
         editMenu.addItem(item("全选", #selector(selectAllAction(_:)), "a"))
         editMenu.addItem(NSMenuItem.separator())
         editMenu.addItem(item("查找…", #selector(showFindAction(_:)), "f"))
@@ -162,6 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         editMenu.addItem(NSMenuItem.separator())
         editMenu.addItem(item("转为大写", #selector(uppercaseAction(_:)), "U"))
         editMenu.addItem(item("转为小写", #selector(lowercaseAction(_:)), "u"))
+        editMenu.addItem(item("首字母大写", #selector(titleCaseAction(_:)), ""))
         editMenu.addItem(item("切换行注释", #selector(toggleCommentAction(_:)), "/"))
 
         let viewItem = NSMenuItem()
@@ -217,10 +231,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         toolsMenu.addItem(item("删除空行", #selector(removeEmptyLinesAction(_:)), "4"))
         toolsMenu.addItem(item("去除行尾空白", #selector(trimTrailingAction(_:)), "T"))
         toolsMenu.addItem(item("添加行号…", #selector(addLineNumbersAction(_:)), ""))
+        toolsMenu.addItem(item("行末追加…", #selector(appendToLinesAction(_:)), "E"))
         toolsMenu.addItem(item("添加前缀 / 后缀…", #selector(addAffixAction(_:)), ""))
+        toolsMenu.addItem(item("过滤行…", #selector(filterLinesAction(_:)), ""))
+        toolsMenu.addItem(item("反转行", #selector(reverseLinesAction(_:)), ""))
+        toolsMenu.addItem(item("去除行首空白", #selector(stripLeadingAction(_:)), ""))
+        toolsMenu.addItem(item("Tab 转空格", #selector(tabsToSpacesAction(_:)), ""))
+        toolsMenu.addItem(item("空格转 Tab", #selector(spacesToTabsAction(_:)), ""))
         toolsMenu.addItem(item("按等号对齐", #selector(alignEqualsAction(_:)), ""))
         toolsMenu.addItem(NSMenuItem.separator())
         toolsMenu.addItem(item("列块模式", #selector(toggleColumnModeAction(_:)), "A"))
+        toolsMenu.addItem(item("在列选区插入…", #selector(columnInsertAction(_:)), ""))
+        toolsMenu.addItem(item("删除列选区", #selector(columnDeleteAction(_:)), ""))
+        toolsMenu.addItem(item("填充列选区…", #selector(columnFillAction(_:)), ""))
         toolsMenu.addItem(item("复制列选区", #selector(copyColumnAction(_:)), "C"))
         toolsMenu.addItem(item("列选区转多光标", #selector(convertToMultiCursorAction(_:)), "M"))
 
@@ -240,10 +263,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.windowsMenu = windowMenu
     }
 
-    private func item(_ title: String, _ action: Selector, _ key: String, modifiers: NSEvent.ModifierFlags = [.command]) -> NSMenuItem {
+    private func item(_ title: String, _ action: Selector, _ key: String, modifiers: NSEvent.ModifierFlags = [.command], useResponder: Bool = false) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
         item.keyEquivalentModifierMask = modifiers
-        item.target = self
+        if !useResponder { item.target = self }
         return item
     }
 
@@ -274,6 +297,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func removeEmptyLinesAction(_ sender: Any?) { currentController?.removeEmptyLinesAction(sender) }
     @objc private func trimTrailingAction(_ sender: Any?) { currentController?.trimTrailingAction(sender) }
     @objc private func addLineNumbersAction(_ sender: Any?) { currentController?.addLineNumbersAction(sender) }
+    @objc private func appendToLinesAction(_ sender: Any?) { currentController?.appendToLinesAction(sender) }
+    @objc private func filterLinesAction(_ sender: Any?) { currentController?.filterLinesAction(sender) }
+    @objc private func reverseLinesAction(_ sender: Any?) { currentController?.reverseLinesAction(sender) }
+    @objc private func stripLeadingAction(_ sender: Any?) { currentController?.stripLeadingAction(sender) }
+    @objc private func tabsToSpacesAction(_ sender: Any?) { currentController?.tabsToSpacesAction(sender) }
+    @objc private func spacesToTabsAction(_ sender: Any?) { currentController?.spacesToTabsAction(sender) }
+    @objc private func columnInsertAction(_ sender: Any?) { currentController?.columnInsertAction(sender) }
+    @objc private func columnDeleteAction(_ sender: Any?) { currentController?.columnDeleteAction(sender) }
+    @objc private func columnFillAction(_ sender: Any?) { currentController?.columnFillAction(sender) }
+    @objc private func titleCaseAction(_ sender: Any?) { currentController?.titleCaseAction(sender) }
     @objc private func addAffixAction(_ sender: Any?) { currentController?.addAffixAction(sender) }
     @objc private func alignEqualsAction(_ sender: Any?) { currentController?.alignEqualsAction(sender) }
     @objc private func copyColumnAction(_ sender: Any?) { currentController?.copyColumnAction(sender) }

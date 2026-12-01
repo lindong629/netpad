@@ -1,8 +1,10 @@
 import AppKit
 
+
 /// 支持 Option 拖动矩形选区、多光标、按行粘贴的 NSTextView。
 final class CodeTextView: NSTextView {
     var columnModeEnabled = false
+    var tabWidth: CGFloat = 4
     var theme: EditorTheme = .light {
         didSet { applyTheme() }
     }
@@ -10,10 +12,17 @@ final class CodeTextView: NSTextView {
     var onTextChange: (() -> Void)?
     var onSelectionChange: (() -> Void)?
     var onScroll: (() -> Void)?
+    var onDropFile: ((URL) -> Void)?
 
     private var rectAnchor: NSPoint?
     private var rectDragging = false
+    private var rectMoved = false
+    private var optionClick = false
     private var isApplyingMultiEdit = false
+    /// 主光标若位于行尾之外的虚拟列，记录目标显示列。
+    private var mainVirtualColumn: Int?
+    /// 额外光标所在虚拟列（仅列块竖直选择/行尾点击时需要）。
+    private var extraColumns: [Int: Int] = [:]
     /// 额外光标：AppKit 不允许保留多个零长度选区，故多光标位置由自己维护并绘制。
     var extraCursors: [Int] = [] {
         didSet { needsDisplay = true }
@@ -47,6 +56,7 @@ final class CodeTextView: NSTextView {
         isContinuousSpellCheckingEnabled = false
         smartInsertDeleteEnabled = false
         textContainerInset = NSSize(width: 6, height: 8)
+        registerForDraggedTypes([.fileURL])
         insertionPointColor = .controlAccentColor
         font = theme.editorFont
         drawsBackground = true
@@ -95,20 +105,23 @@ final class CodeTextView: NSTextView {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        if !columnModeEnabled && !event.modifierFlags.contains(.option) {
-            extraCursors.removeAll()
-        }
         let point = convert(event.locationInWindow, from: nil)
-        if event.modifierFlags.contains(.option) || columnModeEnabled {
+        let option = event.modifierFlags.contains(.option)
+        if !columnModeEnabled && !option {
+            clearMultiCarets()
+        }
+        if option || columnModeEnabled {
             rectAnchor = point
             rectDragging = true
-            let index = characterIndexForInsertion(at: point)
-            setSelectedRange(NSRange(location: index, length: 0))
+            rectMoved = false
+            optionClick = option && !columnModeEnabled
             onSelectionChange?()
             return
         }
         rectAnchor = nil
         rectDragging = false
+        optionClick = false
+        mainVirtualColumn = nil
         super.mouseDown(with: event)
     }
 
@@ -117,13 +130,27 @@ final class CodeTextView: NSTextView {
             super.mouseDragged(with: event)
             return
         }
-        updateRectSelection(anchor: anchor, current: convert(event.locationInWindow, from: nil))
+        let current = convert(event.locationInWindow, from: nil)
+        if abs(current.x - anchor.x) > 2 || abs(current.y - anchor.y) > 2 { rectMoved = true }
+        if rectMoved { updateRectSelection(anchor: anchor, current: current) }
     }
 
     override func mouseUp(with event: NSEvent) {
         if rectDragging {
+            let current = convert(event.locationInWindow, from: nil)
             rectDragging = false
+            if !rectMoved {
+                if optionClick {
+                    addCaret(at: current)
+                } else if columnModeEnabled {
+                    setCaretAtColumn(point: current)
+                }
+            } else if let anchor = rectAnchor {
+                updateRectSelection(anchor: anchor, current: current)
+            }
             rectAnchor = nil
+            rectMoved = false
+            optionClick = false
             onSelectionChange?()
             return
         }
@@ -137,46 +164,119 @@ final class CodeTextView: NSTextView {
         let lastLine = lineIndex.lineNumber(at: currentIndex) - 1
         let lowLine = min(firstLine, lastLine)
         let highLine = max(firstLine, lastLine)
-        let x1 = min(anchor.x, current.x)
-        let x2 = max(anchor.x, current.x)
-        var ranges: [NSRange] = []
+        let startColumn = min(visualColumn(atX: anchor.x), visualColumn(atX: current.x))
+        let endColumn = max(visualColumn(atX: anchor.x), visualColumn(atX: current.x))
 
+        var ranges: [NSRange] = []
+        var zeroColumns: [Int: Int] = [:]
         for line in lowLine...highLine {
             let lineRange = lineIndex.lineRange(forLine: line)
-            guard lineRange.length > 0 else {
-                ranges.append(NSRange(location: lineRange.location, length: 0))
-                continue
+            let start = indexAndPad(forColumn: startColumn, lineRange: lineRange)
+            let finish = indexAndPad(forColumn: endColumn, lineRange: lineRange)
+            if endColumn > startColumn && finish.index > start.index {
+                ranges.append(NSRange(location: start.index, length: finish.index - start.index))
+            } else {
+                ranges.append(NSRange(location: start.index, length: 0))
+                if start.pad > 0 || endColumn > startColumn { zeroColumns[start.index] = startColumn }
             }
-            let start = characterIndex(atX: x1, lineRange: lineRange)
-            var end = characterIndex(atX: x2, lineRange: lineRange)
-            if x2 > x1 { end = min(lineRange.location + lineRange.length, end + 1) }
-            let lo = min(start, end)
-            let hi = max(start, end)
-            ranges.append(NSRange(location: lo, length: max(0, hi - lo)))
         }
         if !ranges.isEmpty {
-            selectedRanges = ranges.map { NSValue(range: $0) }
+            if ranges.allSatisfy({ $0.length == 0 }) {
+                extraCursors = Array(ranges.dropFirst().map { $0.location })
+                extraColumns = zeroColumns
+                mainVirtualColumn = zeroColumns[ranges[0].location]
+                super.setSelectedRanges([NSValue(range: ranges[0])], affinity: .downstream, stillSelecting: false)
+            } else {
+                extraCursors.removeAll()
+                extraColumns.removeAll()
+                mainVirtualColumn = nil
+                super.setSelectedRanges(ranges.map { NSValue(range: $0) }, affinity: .downstream, stillSelecting: false)
+            }
             scrollRangeToVisible(ranges.last ?? NSRange(location: currentIndex, length: 0))
             onSelectionChange?()
         }
     }
 
-    private func characterIndex(atX x: CGFloat, lineRange: NSRange) -> Int {
-        guard lineRange.length > 0, let layoutManager, let textContainer else {
-            return lineRange.location
+    // MARK: - 列坐标 / 虚拟光标
+
+    private func charWidth() -> CGFloat {
+        ("M" as NSString).size(withAttributes: [.font: font ?? theme.editorFont]).width
+    }
+
+    private func visualColumn(atX x: CGFloat) -> Int {
+        let width = max(1, charWidth())
+        return max(0, Int(round((x - textContainerOrigin.x) / width)))
+    }
+
+    /// 显示列 -> 字符下标；超出该行时返回行末与需要补齐的空格数。
+    private func indexAndPad(forColumn column: Int, lineRange: NSRange) -> (index: Int, pad: Int) {
+        let text = string as NSString
+        let lineLength = max(0, lineRange.length)
+        var visual = 0
+        var offset = 0
+        while offset < lineLength {
+            if visual >= column { return (lineRange.location + offset, 0) }
+            let ch = text.character(at: lineRange.location + offset)
+            let step = ch == 9 ? max(1, Int(tabWidth) - (visual % max(1, Int(tabWidth)))) : 1
+            visual += step
+            offset += 1
         }
-        let glyphRange = layoutManager.glyphRange(forCharacterRange: lineRange, actualCharacterRange: nil)
-        let lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyphRange.location, effectiveRange: nil)
-        let point = NSPoint(x: max(0, x - textContainerOrigin.x), y: lineRect.midY)
-        let glyph = layoutManager.glyphIndex(for: point, in: textContainer)
-        let index = layoutManager.characterIndexForGlyph(at: glyph)
-        return min(max(index, lineRange.location), lineRange.location + lineRange.length)
+        return (lineRange.location + lineLength, max(0, column - visual))
+    }
+
+    private func setCaretAtColumn(point: NSPoint) {
+        let index = characterIndexForInsertion(at: point)
+        let line = lineIndex.lineNumber(at: index) - 1
+        let lineRange = lineIndex.lineRange(forLine: line)
+        let column = visualColumn(atX: point.x)
+        let target = indexAndPad(forColumn: column, lineRange: lineRange)
+        clearMultiCarets()
+        mainVirtualColumn = target.pad > 0 ? column : nil
+        super.setSelectedRange(NSRange(location: target.index, length: 0))
+        onSelectionChange?()
+    }
+
+    private func addCaret(at point: NSPoint) {
+        let index = characterIndexForInsertion(at: point)
+        let line = lineIndex.lineNumber(at: index) - 1
+        let lineRange = lineIndex.lineRange(forLine: line)
+        let target = indexAndPad(forColumn: visualColumn(atX: point.x), lineRange: lineRange)
+        guard target.index != selectedRange().location else { return }
+        if !extraCursors.contains(target.index) { extraCursors.append(target.index) }
+        if target.pad > 0 { extraColumns[target.index] = visualColumn(atX: point.x) }
+        mainVirtualColumn = nil
+        needsDisplay = true
+    }
+
+    var logicalRanges: [NSRange] { activeSelections() }
+
+    func clearMultiCarets() {
+        extraCursors.removeAll()
+        extraColumns.removeAll()
+        mainVirtualColumn = nil
+        needsDisplay = true
     }
 
     // MARK: - 多光标输入
 
+    override func insertText(_ insertString: Any) {
+        guard selectedRanges.count > 1 || !extraCursors.isEmpty || mainVirtualColumn != nil else {
+            super.insertText(insertString)
+            return
+        }
+        let replacement: String
+        if let attr = insertString as? NSAttributedString { replacement = attr.string }
+        else if let string = insertString as? String { replacement = string }
+        else { replacement = "\(insertString)" }
+        applyToMultipleSelections(replacement)
+    }
+
     override func insertText(_ insertString: Any, replacementRange: NSRange) {
-        guard selectedRanges.count > 1 || !extraCursors.isEmpty else {
+        guard replacementRange.location == NSNotFound else {
+            super.insertText(insertString, replacementRange: replacementRange)
+            return
+        }
+        guard selectedRanges.count > 1 || !extraCursors.isEmpty || mainVirtualColumn != nil else {
             super.insertText(insertString, replacementRange: replacementRange)
             return
         }
@@ -192,7 +292,7 @@ final class CodeTextView: NSTextView {
     }
 
     override func paste(_ sender: Any?) {
-        guard selectedRanges.count > 1 || !extraCursors.isEmpty else {
+        guard selectedRanges.count > 1 || !extraCursors.isEmpty || mainVirtualColumn != nil else {
             super.paste(sender)
             return
         }
@@ -203,8 +303,8 @@ final class CodeTextView: NSTextView {
         if lines.last == "" { lines.removeLast() }
         guard !lines.isEmpty else { return }
         let selections = activeSelections()
-        if lines.count == 1 {
-            applyToMultipleSelections(lines[0], selections: selections)
+        if lines.count == 1 || selections.count == 1 {
+            applyToMultipleSelections(normalized.trimmingCharacters(in: .newlines), selections: selections)
             return
         }
         applyLinesToSelections(lines: lines, selections: selections)
@@ -247,10 +347,38 @@ final class CodeTextView: NSTextView {
     }
 
     private func activeSelections() -> [NSRange] {
-        if !extraCursors.isEmpty {
-            return extraCursors.sorted().map { NSRange(location: $0, length: 0) }
+        if extraCursors.isEmpty && selectedRanges.count > 1 {
+            return selectedRanges.map { $0.rangeValue }.sorted { $0.location < $1.location }
         }
-        return selectedRanges.map { $0.rangeValue }.sorted { $0.location < $1.location }
+        let main = selectedRange()
+        var values: [NSRange] = []
+        if main.length > 0 || extraCursors.isEmpty {
+            values.append(main)
+        } else {
+            values.append(NSRange(location: main.location, length: 0))
+        }
+        for caret in extraCursors where caret != main.location {
+            values.append(NSRange(location: caret, length: 0))
+        }
+        return values.sorted { $0.location < $1.location }
+    }
+
+    private func desiredColumn(for location: Int) -> Int? {
+        if location == selectedRange().location { return mainVirtualColumn }
+        return extraColumns[location]
+    }
+
+    private func spacesForVirtualColumn(at location: Int) -> Int {
+        guard let column = desiredColumn(for: location) else { return 0 }
+        let line = lineIndex.lineNumber(at: location) - 1
+        let lineRange = lineIndex.lineRange(forLine: line)
+        let maxEnd = min(location, lineRange.location + lineRange.length)
+        let prefix = (string as NSString).substring(with: NSRange(location: lineRange.location, length: max(0, maxEnd - lineRange.location)))
+        var visual = 0
+        for ch in prefix {
+            visual += ch == "\t" ? max(1, Int(tabWidth) - (visual % max(1, Int(tabWidth)))) : 1
+        }
+        return max(0, column - visual)
     }
 
     private func applyToMultipleSelections(_ replacement: String, selections: [NSRange]? = nil) {
@@ -271,29 +399,57 @@ final class CodeTextView: NSTextView {
         applyRangesWithText(ranges.map { ($0, replacement) })
     }
 
+    private func textVisualWidth(_ text: String, startingAt column: Int = 0, tabWidth: Int) -> Int {
+        var visual = column
+        for ch in text {
+            if ch == "\t" { visual += max(1, tabWidth - (visual % max(1, tabWidth))) } else { visual += 1 }
+        }
+        return visual - column
+    }
+
     private func applyRangesWithText(_ edits: [(range: NSRange, text: String)]) {
-        guard !isApplyingMultiEdit else { return }
+        guard !isApplyingMultiEdit, !edits.isEmpty else { return }
         isApplyingMultiEdit = true
-        let sorted = edits.sorted { lhs, rhs in lhs.range.location > rhs.range.location }
-        var offsets: [Int] = edits.map { _ in 0 }
-        let original = edits.map { $0.range.location }
-        var prefixDelta = 0
-        let undo = undoManager
-        undo?.beginUndoGrouping()
-        for edit in sorted {
+        var prepared: [(range: NSRange, text: String, column: Int?)] = []
+        for edit in edits {
+            var text = edit.text
+            var column: Int? = nil
+            if edit.range.length == 0 {
+                let pad = spacesForVirtualColumn(at: edit.range.location)
+                if pad > 0 { text = String(repeating: " ", count: pad) + text }
+                if let desired = desiredColumn(for: edit.range.location) {
+                    let advance = textVisualWidth(edit.text, startingAt: desired, tabWidth: Int(tabWidth))
+                    column = desired + advance
+                }
+            }
+            prepared.append((edit.range, text, column))
+        }
+        let descending = prepared.sorted { $0.range.location > $1.range.location }
+        let ascending = prepared.sorted { $0.range.location < $1.range.location }
+        undoManager?.beginUndoGrouping()
+        for edit in descending {
             super.insertText(edit.text, replacementRange: edit.range)
         }
-        undo?.endUndoGrouping()
-        for i in edits.indices {
-            let delta = edits[..<i].reduce(0) { $0 + (($1.text as NSString).length - $1.range.length) }
-            offsets[i] = original[i] + (edits[i].text as NSString).length + delta
+        undoManager?.endUndoGrouping()
+
+        var running = 0
+        var offsets: [Int] = []
+        var columns: [Int: Int] = [:]
+        for edit in ascending {
+            let finalLocation = edit.range.location + running
+            let finalEnd = finalLocation + (edit.text as NSString).length
+            offsets.append(finalEnd)
+            if let col = edit.column { columns[finalEnd] = col }
+            running += (edit.text as NSString).length - edit.range.length
         }
-        if offsets.count > 1 {
-            extraCursors = offsets
-            setSelectedRange(NSRange(location: offsets[0], length: 0))
-        } else {
-            extraCursors.removeAll()
-            setSelectedRange(NSRange(location: offsets.first ?? 0, length: 0))
+        extraCursors.removeAll()
+        extraColumns.removeAll()
+        mainVirtualColumn = nil
+        if let first = offsets.first {
+            setSelectedRange(NSRange(location: first, length: 0))
+            mainVirtualColumn = columns[first]
+            extraCursors = Array(offsets.dropFirst())
+            for caret in extraCursors { if let col = columns[caret] { extraColumns[caret] = col } }
         }
         isApplyingMultiEdit = false
         didChangeText()
@@ -323,19 +479,94 @@ final class CodeTextView: NSTextView {
         }
     }
 
+    private var hasMultiCursors: Bool {
+        selectedRanges.count > 1 || !extraCursors.isEmpty || mainVirtualColumn != nil
+    }
+
     override func keyDown(with event: NSEvent) {
-        if [123, 124, 125, 126, 53].contains(Int(event.keyCode)) {
-            extraCursors.removeAll()
+        let flags = event.modifierFlags.intersection([.command, .control, .option])
+        if hasMultiCursors && !hasMarkedText() && flags.isEmpty {
+            switch Int(event.keyCode) {
+            case 36: // Return
+                applyToMultipleSelections("\n")
+                clearVirtualColumnsAfterNewline()
+                return
+            case 48: // Tab
+                applyToMultipleSelections("\t")
+                return
+            case 51, 117: // Delete backward / forward
+                if event.keyCode == 51 { deleteBackward(nil) } else { deleteForward(nil) }
+                return
+            case 53, 123, 124, 125, 126: // Esc / arrows
+                clearMultiCarets()
+            default:
+                if let chars = event.characters, !chars.isEmpty, chars.unicodeScalars.allSatisfy({ $0.value >= 32 && $0.value != 127 }) {
+                    applyToMultipleSelections(chars)
+                    return
+                }
+            }
         }
+        if [123, 124, 125, 126, 53].contains(Int(event.keyCode)) { clearMultiCarets() }
         super.keyDown(with: event)
     }
 
+    private func clearVirtualColumnsAfterNewline() {
+        extraColumns.removeAll()
+        mainVirtualColumn = nil
+    }
+
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting stillSelectingFlag: Bool) {
-        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelectingFlag)
-        if !isApplyingMultiEdit && ranges.count > 1 && ranges.allSatisfy({ $0.rangeValue.length > 0 }) {
-            extraCursors.removeAll()
+        if !isApplyingMultiEdit && ranges.count > 1 && ranges.allSatisfy({ $0.rangeValue.length == 0 }) {
+            let locations = ranges.map { $0.rangeValue.location }
+            extraCursors = Array(locations.dropFirst())
+            extraColumns.removeAll()
+            mainVirtualColumn = nil
+            super.setSelectedRanges([NSValue(range: NSRange(location: locations[0], length: 0))],
+                                    affinity: affinity, stillSelecting: stillSelectingFlag)
+        } else {
+            super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelectingFlag)
+            if !isApplyingMultiEdit && ranges.count > 1 && ranges.allSatisfy({ $0.rangeValue.length > 0 }) {
+                extraCursors.removeAll()
+                extraColumns.removeAll()
+                mainVirtualColumn = nil
+            }
         }
         if !stillSelectingFlag { onSelectionChange?() }
+    }
+
+    // MARK: - 文件拖放
+
+    private func draggedFile(_ sender: NSDraggingInfo) -> URL? {
+        let pasteboard = sender.draggingPasteboard
+        if let urls = pasteboard.readObjects(forClasses: [NSURL.self],
+                                              options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           let first = urls.first {
+            return first
+        }
+        if let value = pasteboard.string(forType: .fileURL),
+           let url = URL(string: value), url.isFileURL {
+            return url
+        }
+        if let value = pasteboard.propertyList(forType: .fileURL) as? String {
+            return URL(fileURLWithPath: value)
+        }
+        return nil
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        draggedFile(sender) != nil ? .copy : super.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        draggedFile(sender) != nil ? .copy : super.draggingUpdated(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if let url = draggedFile(sender) {
+            onDropFile?(url)
+            return true
+        }
+        return super.performDragOperation(sender)
     }
 
     override func scrollWheel(with event: NSEvent) {

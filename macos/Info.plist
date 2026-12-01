@@ -9,8 +9,8 @@
   <key>CFBundleName</key><string>NetPad</string>
   <key>CFBundleDisplayName</key><string>NetPad</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.9.18</string>
-  <key>CFBundleVersion</key><string>0.9.18</string>
+  <key>CFBundleShortVersionString</key><string>0.9.19</string>
+  <key>CFBundleVersion</key><string>0.9.19</string>
   <key>CFBundleIconFile</key><string>netpad.icns</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
