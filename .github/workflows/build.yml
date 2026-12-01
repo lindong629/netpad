@@ -113,20 +113,29 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [windows, macos]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Download artifacts
         uses: actions/download-artifact@v4
         with:
           path: release
 
+      - name: Show release files
+        run: find release -maxdepth 2 -type f -printf '%p %s bytes\n'
+
       - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: NetPad ${{ github.ref_name }}
+          tag_name: ${{ github.ref_name }}
+          body: |
+            NetPad 跨平台成品：
+            - Windows x64：单文件 `NetPad.exe`，下载后双击运行
+            - macOS：zip 内含 `NetPad.app`，未使用开发者证书签名，首次打开如被拦截请右键选择“打开”
+          files: |
+            release/NetPad-Windows-x64/NetPad.exe
+            release/NetPad-MacOS/NetPad-macOS-*.zip
+          fail_on_unmatched_files: true
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag="${GITHUB_REF_NAME}"
-          notes="NetPad 跨平台成品：Windows x64 单文件 exe，macOS 压缩包（内含 NetPad.app）。版本：${tag}"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" release/NetPad-Windows-x64/NetPad.exe release/NetPad-macOS/NetPad-macOS-*.zip --clobber
-          else
-            gh release create "$tag" release/NetPad-Windows-x64/NetPad.exe release/NetPad-macOS/NetPad-macOS-*.zip --title "NetPad $tag" --notes "$notes"
-          fi
+          GITHUB_TOKEN: ${{ github.token }}
