@@ -225,6 +225,11 @@ netpad_app/
 如果需要继续加：多光标列粘贴、十六进制视图、SSH 直连抓配置、配置比对（Diff 双栏）、按关键字给配置生成目录树，都可以在这个代码基础上加。
 
 
-## Windows 自动构建
+## 跨平台自动构建
 
-仓库已配置 GitHub Actions：推送 `v*` 标签会自动在 `windows-latest` 上打包单文件 `NetPad.exe`，并发布到对应的 GitHub Release；也可以在 Actions 页面手动运行 `Build Windows`，从 Artifact 下载。
+仓库已配置 GitHub Actions：推送 `v*` 标签会同时在 `windows-latest` 和 `macos-latest` 上打包：
+
+- Windows：单文件 `NetPad.exe`
+- macOS：`NetPad.app` 压缩包（自动按运行器架构命名，如 `NetPad-macOS-arm64.zip`）
+
+两个成品都会发布到对应的 GitHub Release。也可以在 Actions 页面手动运行 `Build NetPad`，从 Artifact 分别下载。macOS 包未使用开发者证书签名，首次打开如被拦截，可右键选择“打开”。
