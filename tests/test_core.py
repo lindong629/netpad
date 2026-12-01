@@ -51,9 +51,9 @@ def test_detect_language(tmp: str) -> None:
     cisco = "hostname R1\nswitchport mode trunk\nno shutdown\nip route 0.0.0.0 0.0.0.0 1.1.1.1\nend"
     hw = "sysname HW1\ninterface GigabitEthernet0/0/1\nip route-static 0.0.0.0 0.0.0.0 1.1.1.1"
     h3c = "sysname H3C1\ninterface GigabitEthernet1/0/1\n port link-mode bridge"
-    check("识别 Cisco", detect_language("/tmp/x.cfg", cisco) == "cisco")
-    check("识别 华为", detect_language("/tmp/x.cfg", hw) == "huawei")
-    check("识别 H3C", detect_language("/tmp/x.cfg", h3c) == "h3c")
+    check("识别 Cisco 为 Network", detect_language("/tmp/x.cfg", cisco) == "network")
+    check("识别华为为 Network", detect_language("/tmp/x.cfg", hw) == "network")
+    check("识别 H3C 为 Network", detect_language("/tmp/x.cfg", h3c) == "network")
     check("识别 Python 扩展名", detect_language("/tmp/a.py", "import os") == "python")
     check("识别 INI", detect_language("/tmp/a.conf", "[main]\nkey=value") == "config")
 
@@ -179,7 +179,7 @@ def test_mainwindow_files(tmp: str) -> None:
         fh.write("hostname CORE\nswitchport mode trunk\nno shutdown\n")
     win = MainWindow([])
     ed = win.open_path(path)
-    check("打开文件并识别语言", ed is not None and ed.lang == "cisco", str(ed and ed.lang))
+    check("打开文件并识别 Network", ed is not None and ed.lang == "network", str(ed and ed.lang))
     win.tabs.setTabText(0, "renamed")
     ed.setText(ed.text() + "!\n")
     check("修改标记", win.tabs.tabText(win.tabs.indexOf(ed)).endswith("•"),

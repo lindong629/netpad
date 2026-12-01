@@ -194,6 +194,7 @@ class Editor(QsciScintilla):
         self.modificationChanged.emit(True)
 
     def set_language(self, lang: str, force: bool = False) -> None:
+        lang = {"cisco": "network", "huawei": "network", "h3c": "network"}.get(lang, lang)
         if lang not in LANGUAGES:
             lang = "text"
         if not force and lang == self.lang and self._lexer is not None:
@@ -767,6 +768,14 @@ class Editor(QsciScintilla):
         return self.text(line).rstrip("\r\n")
 
     def comment_token(self) -> str:
+        if self.lang == "network":
+            l0, l1 = self.selected_line_range()
+            for line in range(l0, min(l1, self.lines() - 1) + 1):
+                stripped = self.text(line).lstrip()
+                if stripped.startswith("!"):
+                    return "!"
+                if stripped.startswith("#"):
+                    return "#"
         return language_comment_token(self.lang)
 
     # ------------------------------------------------------------------ 事件

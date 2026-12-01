@@ -1574,7 +1574,7 @@ class MainWindow(QMainWindow):
         return (
             "<h3>NetPad</h3><p>面向网络工程师的跨平台文本编辑器（Notepad++ 风格）。</p>"
             "<p>基于 Python + PyQt6 + QScintilla。<br>"
-            "内置 Python / YAML / Shell / Cisco IOS / 华为 VRP / H3C Comware 高亮，<br>"
+            "内置 Python / YAML / Shell / Network（Cisco、华为、H3C）高亮，<br>"
             "支持 Alt+拖动矩形列选区、列选区转多光标、批量行处理。</p>"
             f"<p>当前版本：{__version__}</p>"
         )

@@ -98,12 +98,10 @@
 | Python | QScintilla 原生（含 f-string、装饰器、折叠） |
 | YAML | QScintilla 原生（含折叠） |
 | Shell / Bash | QScintilla 原生（变量、关键字、here-doc） |
-| **Cisco IOS** | 自研词法器：段关键字、命令、IP/MAC、字符串、提示符 |
-| **华为 VRP** | 自研词法器（`sysname`、`display`、`undo`、`ip route-static` 等） |
-| **H3C Comware** | 自研词法器（`port link-mode`、`port access vlan` 等） |
+| **Network** | 统一自研词法器：合并 Cisco IOS、华为 VRP、H3C Comware 的段关键字与命令 |
 | 附加 | JSON、XML/HTML、INI/配置文件、日志、SQL、Markdown、批处理、C/C++、Diff |
 
-语言识别顺序：扩展名 → 内容特征（华为/H3C 品牌词、`sysname`、Cisco 关键命令组合、INI 段落）→ 纯文本。
+语言识别顺序：扩展名 → 内容特征（Cisco/华为/H3C 品牌词与命令组合、`sysname`、`port link-mode`、INI 段落）→ 纯文本。三种设备配置统一识别为 `Network`。
 识别不准时，可以直接在工具栏的语言下拉框或「语言」菜单里改。
 
 ### 未保存内容也不会丢（Notepad++ 的会话快照）
@@ -209,12 +207,12 @@ netpad_app/
 ├── netpad/
 │   ├── mainwindow.py       # 主窗口、菜单、工具栏、标签、会话、编码
 │   ├── editor.py           # 编辑控件：矩形列选区、多光标、行/列操作、主题
-│   ├── lexers.py           # 语言注册表、Cisco/华为/H3C 自研词法器、自动识别
+│   ├── lexers.py           # 语言注册表、Network 统一词法器、自动识别
 │   ├── finder.py           # 查找替换面板
 │   ├── docio.py            # 编码探测、换行符识别、读写
 │   └── theme.py            # 浅色/深色配色 + QSS
 ├── assets/                 # 应用图标（png / icns / ico）
-├── samples/                # 示例：Cisco、华为、H3C 配置，Python/YAML/Shell
+├── samples/                # 示例：Network（Cisco/华为/H3C）配置，Python/YAML/Shell
 ├── netpad.spec             # PyInstaller 打包配置（mac 出 .app，Win 出单文件 exe）
 ├── build_macos.sh          # macOS 一键打包
 ├── build_windows.bat       # Windows 一键打包
@@ -226,7 +224,7 @@ netpad_app/
 
 ## 6. 已知限制
 
-- Cisco / 华为 / H3C 使用自研词法器，**不做代码折叠**（配置本身层级浅，影响不大）；Python/YAML/Shell 有折叠。
+- Network（Cisco / 华为 / H3C 合并）使用自研词法器，**不做代码折叠**（配置本身层级浅，影响不大）；Python/YAML/Shell 有折叠。
 - 正则基于 Scintilla 的 C++11 引擎：分组、`\d`、`|`、量词可用；Python 特有的 `(?P<name>)`、lookaround 不支持。
 - 超大文件（> 几十 MB）建议用系统工具查看；本编辑器面向配置、脚本、日志片段。
 - 会话快照保存在本机应用数据目录，不会上传；换机器不会带走未保存的缓冲区。

@@ -426,6 +426,21 @@ def test_menus_and_actions(win: MainWindow) -> None:
         if win.current_editor() is None:
             ok = False
     check("语言下拉框逐项切换", ok and combo.count() >= 10, str(combo.count()))
+    data = [combo.itemData(i) for i in range(combo.count())]
+    check("网络语言合并为 Network", data.count("network") == 1 and not ({"cisco", "huawei", "h3c"} & set(data)), str(data))
+
+
+def test_network_language(win: MainWindow) -> None:
+    win.new_file()
+    ed = win.current_editor()
+    ed.set_language("cisco")
+    check("旧 Cisco 语言值迁移为 Network", ed.lang == "network", ed.lang)
+    ed.setText("! Cisco 注释\nhostname R1")
+    ed.setSelection(0, 0, 0, 1)
+    check("Network 识别 Cisco 注释符", ed.comment_token() == "!", ed.comment_token())
+    ed.setText("# H3C 注释\nsysname H3C1")
+    ed.setSelection(0, 0, 0, 1)
+    check("Network 识别 H3C 注释符", ed.comment_token() == "#", ed.comment_token())
 
 
 def test_case_conversion(win: MainWindow) -> None:
@@ -468,7 +483,7 @@ def main() -> int:
     win.open_path("samples/cisco-core.cfg")
     for fn, args in ((test_find_panel_layout,(win,)),(test_find_modes,(win,)),
                      (test_editor_extras,(win,)),(test_drop_caret_append,(win,tmp)),(test_tab_context_menu,(win,tmp)),(test_theme_and_tabs,(win,tmp)),
-                     (test_about_and_version,(win,)),(test_settings_dialog,(win,)),(test_menus_and_actions,(win,)),(test_multiline_paste,(win,)),(test_case_conversion,(win,)),(test_json_format,(win,))):
+                     (test_about_and_version,(win,)),(test_settings_dialog,(win,)),(test_menus_and_actions,(win,)),(test_multiline_paste,(win,)),(test_case_conversion,(win,)),(test_network_language,(win,)),(test_json_format,(win,))):
         print("RUN", fn.__name__, flush=True)
         fn(*args)
         print("DONE", fn.__name__, flush=True)

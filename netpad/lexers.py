@@ -1,6 +1,6 @@
 """语言高亮：内置 QScintilla 词法器 + 面向网络设备的自定义词法器。
 
-支持：Python / YAML / Shell / Cisco IOS / 华为 VRP / H3C Comware，
+支持：Python / YAML / Shell / Network（Cisco、华为、H3C），
 另附 JSON、XML、INI、日志、Markdown、SQL、Batch 等常用格式。
 """
 
@@ -133,12 +133,13 @@ l2vpn vsi vbd irf mlag poe port link-mode trunk packet-filter ipsec ike sa propo
 """.split()
 
 NETWORK_PROFILES = {
-    "cisco": {"title": "Cisco IOS", "sections": _CISCO_SECTIONS, "commands": _CISCO_COMMANDS,
-              "lang": "cisco", "comment": "!"},
-    "huawei": {"title": "华为 VRP", "sections": _HUAWEI_SECTIONS, "commands": _HUAWEI_COMMANDS,
-               "lang": "huawei", "comment": "#"},
-    "h3c": {"title": "H3C Comware", "sections": _H3C_SECTIONS, "commands": _H3C_COMMANDS,
-            "lang": "h3c", "comment": "#"},
+    "network": {
+        "title": "Network",
+        "sections": sorted(set(_CISCO_SECTIONS + _HUAWEI_SECTIONS + _H3C_SECTIONS)),
+        "commands": sorted(set(_CISCO_COMMANDS + _HUAWEI_COMMANDS + _H3C_COMMANDS)),
+        "lang": "network",
+        "comment": "#",
+    },
 }
 
 _TOKEN_RE = re.compile(
@@ -244,15 +245,15 @@ class LineLexer(QsciLexerCustom):
 
 
 class NetworkLexer(LineLexer):
-    """Cisco / 华为 / H3C 配置高亮。"""
+    """Cisco / 华为 / H3C 统一为 Network 配置高亮。"""
 
-    def __init__(self, vendor: str, parent=None):
-        profile = NETWORK_PROFILES[vendor]
-        self.vendor = vendor
+    def __init__(self, vendor: str = "network", parent=None):
+        profile = NETWORK_PROFILES["network"]
+        self.vendor = "network"
         self.sections = {w.lower() for w in profile["sections"]}
         self.commands = {w.lower() for w in profile["commands"]}
         self.comment_char = profile["comment"]
-        super().__init__("netpad-" + vendor, parent)
+        super().__init__("netpad-network", parent)
 
     def line_runs(self, text: str):
         if not text:
@@ -500,12 +501,9 @@ LANGUAGES = {
              "ext": [".yaml", ".yml"]},
     "shell": {"name": "Shell / Bash", "make": lambda: QsciLexerBash(), "comment": "#",
               "ext": [".sh", ".bash", ".zsh", ".ksh", ".profile", ".bashrc", ".zshrc"]},
-    "cisco": {"name": "Cisco IOS", "make": _make_lexer_class(NetworkLexer, vendor="cisco"),
-              "comment": "!", "ext": [".ios", ".cisco"]},
-    "huawei": {"name": "华为 VRP", "make": _make_lexer_class(NetworkLexer, vendor="huawei"),
-               "comment": "#", "ext": [".vrp", ".hw"]},
-    "h3c": {"name": "H3C Comware", "make": _make_lexer_class(NetworkLexer, vendor="h3c"),
-            "comment": "#", "ext": [".comware", ".h3c"]},
+    "network": {"name": "Network", "make": _make_lexer_class(NetworkLexer, vendor="network"),
+                "comment": "#",
+                "ext": [".ios", ".cisco", ".vrp", ".hw", ".comware", ".h3c"]},
     "config": {"name": "INI / 配置文件", "make": lambda: ConfigLexer(), "comment": "#",
                "ext": [".ini", ".cnf", ".properties"]},
     "log": {"name": "日志", "make": lambda: LogLexer(), "comment": "#",
@@ -526,7 +524,7 @@ LANGUAGES = {
              "ext": [".diff", ".patch"]},
 }
 
-LANG_ORDER = ["text", "python", "yaml", "shell", "cisco", "huawei", "h3c", "config",
+LANG_ORDER = ["text", "python", "yaml", "shell", "network", "config",
               "log", "json", "xml", "sql", "markdown", "batch", "cpp", "diff"]
 
 
@@ -534,10 +532,9 @@ def language_comment_token(lang: str) -> str:
     return LANGUAGES.get(lang, {}).get("comment", "#")
 
 
-_NET_BRANDS = {
-    "h3c": ("h3c", "comware"),
-    "huawei": ("huawei", "quidway", "华为", "vrp"),
-}
+_NETWORK_BRANDS = (
+    "h3c", "comware", "huawei", "quidway", "华为", "vrp", "cisco", "ios",
+)
 
 _CISCO_HINTS = (
     "switchport", "no shutdown", "ip route", "line vty", "router bgp", "router ospf",
@@ -563,18 +560,15 @@ def detect_language(path: str | None, text: str) -> str:
         return "xml"
     if stripped.startswith("#!") and ("bin/sh" in low or "bin/bash" in low or "/python" in low):
         return "shell"
-    for key, needles in _NET_BRANDS.items():
-        if any(n in low for n in needles):
-            return key
-    if "port link-mode" in low:
-        return "h3c"
+    if any(n in low for n in _NETWORK_BRANDS):
+        return "network"
     cisco_score = sum(1 for hint in _CISCO_HINTS if hint in low)
     if cisco_score >= 3:
-        return "cisco"
-    if "sysname" in low:
-        return "huawei"
+        return "network"
     if cisco_score >= 2 and "interface " in low:
-        return "cisco"
+        return "network"
+    if "sysname" in low or "port link-mode" in low:
+        return "network"
     if re.search(r"^\s*\[[^\]]+\]\s*$", head, re.M) and "=" in head:
         return "config"
     return "text"
