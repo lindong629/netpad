@@ -463,7 +463,9 @@ def style_builtin_lexer(lexer: QsciLexer, palette: dict, lang: str) -> None:
     lexer.setDefaultColor(QColor(lex["default"]))
     lexer.setDefaultPaper(QColor(palette["bg"]))
 
-    mapping = _BUILTIN_STYLE_MAP.get(lang, {})
+    # 注册表里键名是 shell，内置词法器样式表按 QScintilla 类名记为 bash
+    style_key = "bash" if lang == "shell" else lang
+    mapping = _BUILTIN_STYLE_MAP.get(style_key, {})
     for attr, key in mapping.items():
         style = _style_id(lexer, attr)
         if style is None:

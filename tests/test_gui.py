@@ -443,6 +443,23 @@ def test_network_language(win: MainWindow) -> None:
     check("Network 识别 H3C 注释符", ed.comment_token() == "#", ed.comment_token())
 
 
+def test_shell_highlight(win: MainWindow) -> None:
+    win.new_file()
+    ed = win.current_editor()
+    ed.set_language("shell")
+    text = '#!/bin/bash\nif [ -f /etc/passwd ]; then\n  echo "hello $USER"\nfi\n# comment\n'
+    ed.setText(text)
+    ed.SendScintilla(ed.SCI_COLOURISE, 0, -1)
+    F = ed.SendScintilla
+    default = F(ed.SCI_STYLEGETFORE, 0)
+    def color_at(token: str) -> int:
+        return F(ed.SCI_STYLEGETFORE, F(ed.SCI_GETSTYLEAT, text.index(token)))
+    check("Shell 关键字高亮", color_at("if") != default, hex(color_at("if")))
+    check("Shell 路径高亮", color_at("/etc/passwd") != default, hex(color_at("/etc/passwd")))
+    check("Shell 字符串高亮", color_at('"hello') != default, hex(color_at('"hello')))
+    check("Shell 注释高亮", color_at("# comment") != default, hex(color_at("# comment")))
+
+
 def test_case_conversion(win: MainWindow) -> None:
     win.new_file()
     ed = win.current_editor()
@@ -483,7 +500,7 @@ def main() -> int:
     win.open_path("samples/cisco-core.cfg")
     for fn, args in ((test_find_panel_layout,(win,)),(test_find_modes,(win,)),
                      (test_editor_extras,(win,)),(test_drop_caret_append,(win,tmp)),(test_tab_context_menu,(win,tmp)),(test_theme_and_tabs,(win,tmp)),
-                     (test_about_and_version,(win,)),(test_settings_dialog,(win,)),(test_menus_and_actions,(win,)),(test_multiline_paste,(win,)),(test_case_conversion,(win,)),(test_network_language,(win,)),(test_json_format,(win,))):
+                     (test_about_and_version,(win,)),(test_settings_dialog,(win,)),(test_menus_and_actions,(win,)),(test_multiline_paste,(win,)),(test_case_conversion,(win,)),(test_network_language,(win,)),(test_shell_highlight,(win,)),(test_json_format,(win,))):
         print("RUN", fn.__name__, flush=True)
         fn(*args)
         print("DONE", fn.__name__, flush=True)
