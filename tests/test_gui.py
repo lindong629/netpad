@@ -428,6 +428,35 @@ def test_menus_and_actions(win: MainWindow) -> None:
     check("语言下拉框逐项切换", ok and combo.count() >= 10, str(combo.count()))
 
 
+def test_case_conversion(win: MainWindow) -> None:
+    win.new_file()
+    ed = win.current_editor()
+    ed.setText("Hello World\nABC")
+    ed.setSelection(0, 0, 0, 5)
+    check("选中文字转小写", ed.convert_case("lower") and ed.text().startswith("hello"), repr(ed.text()))
+    check("转换后保持选区", ed.selectedText() == "hello", repr(ed.selectedText()))
+    ed.undo()
+    check("大小写转换一次撤销", ed.text().startswith("Hello World"), repr(ed.text()))
+
+    ed.setText("one\ntwo")
+    ed.setSelection(1, 3, 0, 0)
+    check("反向选区转大写", ed.convert_case("upper") and ed.text() == "ONE\nTWO", repr(ed.text()))
+    check("多行转换后选区覆盖全文", ed.selectedText() == "ONE\nTWO", repr(ed.selectedText()))
+
+    ed.setText("abc")
+    ed.setSelection(0, 0, 0, 3)
+    menu = ed.make_context_menu()
+    act_upper = next((a for a in menu.actions() if a.text() == "转为大写"), None)
+    check("右键菜单包含转大写", act_upper is not None and act_upper.isEnabled())
+    if act_upper is not None:
+        act_upper.trigger()
+        check("右键转大写生效", ed.text() == "ABC", repr(ed.text()))
+    menu.deleteLater()
+
+    check("工具栏包含转大写", win.act_upper in win.toolbar.actions())
+    check("工具栏包含转小写", win.act_lower in win.toolbar.actions())
+
+
 def main() -> int:
     app = QApplication([])
     app.setApplicationName("NetPad"); app.setOrganizationName("NetPad")
@@ -439,7 +468,7 @@ def main() -> int:
     win.open_path("samples/cisco-core.cfg")
     for fn, args in ((test_find_panel_layout,(win,)),(test_find_modes,(win,)),
                      (test_editor_extras,(win,)),(test_drop_caret_append,(win,tmp)),(test_tab_context_menu,(win,tmp)),(test_theme_and_tabs,(win,tmp)),
-                     (test_about_and_version,(win,)),(test_settings_dialog,(win,)),(test_menus_and_actions,(win,)),(test_multiline_paste,(win,)),(test_json_format,(win,))):
+                     (test_about_and_version,(win,)),(test_settings_dialog,(win,)),(test_menus_and_actions,(win,)),(test_multiline_paste,(win,)),(test_case_conversion,(win,)),(test_json_format,(win,))):
         print("RUN", fn.__name__, flush=True)
         fn(*args)
         print("DONE", fn.__name__, flush=True)

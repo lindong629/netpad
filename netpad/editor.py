@@ -639,10 +639,17 @@ class Editor(QsciScintilla):
         self.replace_line_block(l0, l1, out)
         return True
 
-    def convert_case(self, mode: str) -> None:
-        if not self.hasSelectedText():
+    def convert_case(self, mode: str) -> bool:
+        """转换选中文字的大小写；保留选区，整次替换可一次撤销。"""
+        had_selection = self.hasSelectedText()
+        if had_selection:
+            l0, i0, l1, i1 = self.getSelection()
+            if (l1, i1) < (l0, i0):
+                l0, i0, l1, i1 = l1, i1, l0, i0
+        else:
             line, _ = self.getCursorPosition()
-            self.setSelection(line, 0, line, len(self.text(line).rstrip("\r\n")))
+            l0, i0, l1, i1 = line, 0, line, len(self.text(line).rstrip("\r\n"))
+            self.setSelection(l0, i0, l1, i1)
         text = self.selectedText()
         if mode == "upper":
             new = text.upper()
@@ -654,8 +661,21 @@ class Editor(QsciScintilla):
             parts = re.split(r"[_\-\s]+", text.strip())
             new = parts[0].lower() + "".join(w.capitalize() for w in parts[1:]) if parts else text
         else:
-            return
-        self.replaceSelectedText(new)
+            return False
+        if new == text:
+            return False
+        self.beginUndoAction()
+        try:
+            self.replaceSelectedText(new)
+        finally:
+            self.endUndoAction()
+        if "\n" in new:
+            end_line = l0 + new.count("\n")
+            end_idx = len(new.rsplit("\n", 1)[1])
+        else:
+            end_line, end_idx = l0, i0 + len(new)
+        self.setSelection(l0, i0, end_line, end_idx)
+        return True
 
     def toggle_comment(self, token: str) -> None:
         l0, l1 = self.selected_line_range()
@@ -881,6 +901,13 @@ class Editor(QsciScintilla):
         menu.addSeparator()
         act_append = menu.addAction("在选中行末追加…")
         act_append.triggered.connect(self.appendRequested.emit)
+        menu.addSeparator()
+        act_upper = menu.addAction("转为大写")
+        act_upper.setEnabled(self.hasSelectedText())
+        act_upper.triggered.connect(lambda: self.convert_case("upper"))
+        act_lower = menu.addAction("转为小写")
+        act_lower.setEnabled(self.hasSelectedText())
+        act_lower.triggered.connect(lambda: self.convert_case("lower"))
         menu.addSeparator()
         act_json = menu.addAction("格式化 JSON")
         act_json.triggered.connect(self.jsonFormatRequested.emit)

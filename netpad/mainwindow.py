@@ -519,7 +519,8 @@ class MainWindow(QMainWindow):
         tb.setMovable(False)
         tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         for act in (self.act_new, self.act_open, self.act_save, None, self.act_undo, self.act_redo,
-                    None, self.act_find, self.act_replace, None, self.act_col_mode, self.act_wrap):
+                    None, self.act_find, self.act_replace, None, self.act_col_mode, self.act_wrap,
+                    None, self.act_upper, self.act_lower):
             if act is None:
                 tb.addSeparator()
             else:
