@@ -1,0 +1,66 @@
+name: Build Windows
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install PyQt6 PyQt6-QScintilla pyinstaller
+
+      - name: Run core tests
+        run: python tests/test_core.py
+
+      - name: Build single-file EXE
+        run: pyinstaller --clean --noconfirm netpad.spec
+
+      - name: Verify EXE
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "dist/NetPad.exe")) { throw "dist/NetPad.exe not found" }
+          Get-Item "dist/NetPad.exe" | Format-List Name,Length,LastWriteTime
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NetPad-Windows-x64
+          path: dist/NetPad.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $notes = "NetPad Windows x64 单文件版，下载后双击运行。版本：$tag"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag dist/NetPad.exe --clobber
+          } else {
+            gh release create $tag dist/NetPad.exe --title "NetPad $tag" --notes $notes
+          }

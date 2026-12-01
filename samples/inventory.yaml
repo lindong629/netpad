@@ -1,0 +1,16 @@
+# 机房设备清单
+site: chengdu-idc
+switches:
+  - name: CORE-SW01
+    vendor: cisco
+    mgmt: 10.10.100.1
+    vlans: [10, 20, 100]
+  - name: ACC-SW01
+    vendor: h3c
+    mgmt: 10.30.100.2
+    vlans: [10, 20]
+routers:
+  - name: EDGE-R01
+    vendor: huawei
+    mgmt: 10.20.100.254
+    uplink: 1000M
