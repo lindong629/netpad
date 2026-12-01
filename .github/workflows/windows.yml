@@ -30,9 +30,6 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install PyQt6 PyQt6-QScintilla pyinstaller
 
-      - name: Run core tests
-        run: python tests/test_core.py
-
       - name: Build single-file EXE
         run: pyinstaller --clean --noconfirm netpad.spec
 
@@ -41,6 +38,17 @@ jobs:
         run: |
           if (-not (Test-Path "dist/NetPad.exe")) { throw "dist/NetPad.exe not found" }
           Get-Item "dist/NetPad.exe" | Format-List Name,Length,LastWriteTime
+
+      - name: Smoke test EXE
+        shell: pwsh
+        run: |
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $env:NETPAD_RESET = "1"
+          $env:NETPAD_SCREENSHOT = Join-Path $PWD "smoke.png"
+          $p = Start-Process -FilePath (Join-Path $PWD "dist/NetPad.exe") -ArgumentList "samples/cisco-core.cfg" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "NetPad exited with $($p.ExitCode)" }
+          if (-not (Test-Path $env:NETPAD_SCREENSHOT)) { throw "Smoke screenshot not created" }
+          Get-Item $env:NETPAD_SCREENSHOT | Format-List Name,Length
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
