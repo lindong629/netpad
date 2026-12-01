@@ -135,7 +135,7 @@ jobs:
             - macOS：zip 内含 `NetPad.app`，未使用开发者证书签名，首次打开如被拦截请右键选择“打开”
           files: |
             release/NetPad-Windows-x64/NetPad.exe
-            release/NetPad-MacOS/NetPad-macOS-*.zip
+            release/NetPad-macOS/NetPad-macOS-*.zip
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
