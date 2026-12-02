@@ -171,6 +171,13 @@ enum AutoTest {
         findPane.textView.undoManager?.undo()
         check("JSON 格式化且可撤销", formatted.contains("\n    \"name\"") && findPane.textView.string.contains("{\"name\":\"成都\""), findPane.textView.string)
 
+        check("替换转义：换行/制表/反斜杠",
+              FindBar.expandReplacementEscapes("A\\nB\\tC\\\\D") == "A\nB\tC\\D",
+              FindBar.expandReplacementEscapes("A\\nB\\tC\\\\D"))
+        check("替换转义：保留正则捕获符",
+              FindBar.expandReplacementEscapes("$1\\n$2") == "$1\n$2",
+              FindBar.expandReplacementEscapes("$1\\n$2"))
+
         return out.joined(separator: "\n")
     }
 }

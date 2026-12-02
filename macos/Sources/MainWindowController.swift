@@ -540,6 +540,7 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
         findBar.replaceField.isHidden = !replace
         findBar.replaceButton.isHidden = !replace
         findBar.replaceAllButton.isHidden = !replace
+        findBar.setReplaceMode(replace)
         window?.makeFirstResponder(findBar.searchField)
         updateFindCount()
     }
