@@ -404,7 +404,7 @@ class MainWindow(QMainWindow):
         self.act_prev_tab = A("上一个标签页", lambda: self.switch_tab(-1), "Ctrl+Shift+Tab")
         self.act_next_tab = A("下一个标签页", lambda: self.switch_tab(1), "Ctrl+Tab")
         self.act_tab_numbers = [
-            A(f"切换到标签页 {i}", lambda _checked=False, idx=i: self.select_tab_index(idx), f"Ctrl+{i}")
+            A(f"切换到标签页 {i}", lambda _checked=False, idx=i: self.select_tab_index(idx), f"Alt+{i}")
             for i in range(1, 10)
         ]
         # 即使焦点在 Scintilla 编辑区，也由应用级快捷键接管标签切换。
@@ -1479,6 +1479,17 @@ class MainWindow(QMainWindow):
             self._update_status()
 
     def eventFilter(self, obj, event) -> bool:
+        # Windows 的 Alt+数字 在不同输入法/键盘布局下可能不会走 QAction 快捷键，
+        # 这里做一次按键级兜底；即使 QAction 已触发，也是切到同一序号，不会重复跳。
+        if event.type() == QEvent.Type.KeyPress:
+            mods = event.modifiers()
+            if mods & Qt.KeyboardModifier.AltModifier and not (
+                    mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
+                            | Qt.KeyboardModifier.MetaModifier)):
+                key = event.key()
+                if Qt.Key.Key_1 <= key <= Qt.Key.Key_9:
+                    self.select_tab_index(int(key) - int(Qt.Key.Key_1) + 1)
+                    return True
         # 应用级兜底：文件拖到编辑区、页签或工具栏时，子控件不会把 Drop 冒泡给窗口
         if event.type() == QEvent.Type.FileOpen:
             path = event.file()
@@ -1550,7 +1561,7 @@ class MainWindow(QMainWindow):
 <tr><td>Ctrl/⌘ + W</td><td>关闭标签页</td></tr>
 <tr><td>Ctrl + Tab</td><td>切换到下一个标签页</td></tr>
 <tr><td>Ctrl + Shift + Tab</td><td>切换到上一个标签页</td></tr>
-<tr><td>Ctrl + 1…9</td><td>直接切换到对应序号的标签页</td></tr>
+<tr><td>Alt + 1…9</td><td>直接切换到对应序号的标签页</td></tr>
 <tr><td><b>列编辑（重点）</b></td><td></td></tr>
 <tr><td>Alt / Option + 鼠标拖动</td><td>矩形列选区</td></tr>
 <tr><td>Ctrl/⌘ + Shift + A</td><td>列块模式开关（开启后直接拖动即选列）</td></tr>
