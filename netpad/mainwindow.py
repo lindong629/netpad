@@ -403,6 +403,13 @@ class MainWindow(QMainWindow):
 
         self.act_prev_tab = A("上一个标签页", lambda: self.switch_tab(-1), "Ctrl+Shift+Tab")
         self.act_next_tab = A("下一个标签页", lambda: self.switch_tab(1), "Ctrl+Tab")
+        self.act_tab_numbers = [
+            A(f"切换到标签页 {i}", lambda _checked=False, idx=i: self.select_tab_index(idx), f"Ctrl+{i}")
+            for i in range(1, 10)
+        ]
+        # 即使焦点在 Scintilla 编辑区，也由应用级快捷键接管标签切换。
+        for act in [self.act_prev_tab, self.act_next_tab, *self.act_tab_numbers]:
+            act.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
 
     def _action(self, text, slot=None, shortcut=None, checkable=False) -> QAction:
         act = QAction(text, self)
@@ -494,6 +501,9 @@ class MainWindow(QMainWindow):
         for act in (self.act_wrap, None, self.act_zoom_in, self.act_zoom_out, self.act_zoom_reset,
                     self.act_fullscreen, None, self.act_prev_tab, self.act_next_tab):
             m_view.addSeparator() if act is None else m_view.addAction(act)
+        m_view.addSeparator()
+        for act in self.act_tab_numbers:
+            m_view.addAction(act)
 
         self.lang_menu = bar.addMenu("语言(&N)")
         self.lang_group = QActionGroup(self)
@@ -1250,6 +1260,14 @@ class MainWindow(QMainWindow):
         if count:
             self.tabs.setCurrentIndex((self.tabs.currentIndex() + step) % count)
 
+    def select_tab_index(self, number: int) -> None:
+        """按 1 开始的标签序号直接切换；超出范围时不动作。"""
+        if 1 <= number <= self.tabs.count():
+            self.tabs.setCurrentIndex(number - 1)
+            editor = self.current_editor()
+            if editor is not None:
+                editor.setFocus()
+
     def _undo(self) -> None:
         ed = self.current_editor()
         if ed is not None:
@@ -1530,6 +1548,9 @@ class MainWindow(QMainWindow):
 <tr><td>Ctrl/⌘ + S</td><td>保存</td></tr>
 <tr><td>Ctrl/⌘ + Shift + S</td><td>另存为</td></tr>
 <tr><td>Ctrl/⌘ + W</td><td>关闭标签页</td></tr>
+<tr><td>Ctrl + Tab</td><td>切换到下一个标签页</td></tr>
+<tr><td>Ctrl + Shift + Tab</td><td>切换到上一个标签页</td></tr>
+<tr><td>Ctrl + 1…9</td><td>直接切换到对应序号的标签页</td></tr>
 <tr><td><b>列编辑（重点）</b></td><td></td></tr>
 <tr><td>Alt / Option + 鼠标拖动</td><td>矩形列选区</td></tr>
 <tr><td>Ctrl/⌘ + Shift + A</td><td>列块模式开关（开启后直接拖动即选列）</td></tr>

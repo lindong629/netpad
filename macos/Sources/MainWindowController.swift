@@ -284,6 +284,27 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
         tabStrip.onMenu = { [weak self] index in self?.tabContextMenu(index: index) }
     }
 
+    func selectNextTab() {
+        let count = tabView.numberOfTabViewItems
+        guard count > 0 else { return }
+        let current = tabView.indexOfTabViewItem(tabView.selectedTabViewItem ?? NSTabViewItem())
+        selectTab(at: (max(0, current) + 1) % count)
+    }
+
+    func selectPreviousTab() {
+        let count = tabView.numberOfTabViewItems
+        guard count > 0 else { return }
+        let current = tabView.indexOfTabViewItem(tabView.selectedTabViewItem ?? NSTabViewItem())
+        selectTab(at: (max(0, current) - 1 + count) % count)
+    }
+
+    func selectTab(at index: Int) {
+        guard index >= 0, index < tabView.numberOfTabViewItems else { return }
+        tabView.selectTabViewItem(at: index)
+        if let pane = currentPane { window?.makeFirstResponder(pane.textView) }
+        paneStateChanged()
+    }
+
     func tabContextMenu(index: Int) -> NSMenu? {
         guard index >= 0, index < panes.count else { return nil }
         let pane = panes[index]

@@ -203,6 +203,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         full.keyEquivalentModifierMask = [.command, .control]
         viewMenu.addItem(full)
 
+        let tabsItem = NSMenuItem(title: "标签页", action: nil, keyEquivalent: "")
+        let tabsMenu = NSMenu(title: "标签页")
+        tabsMenu.addItem(item("下一个标签页", #selector(nextTabAction(_:)), "\t", modifiers: [.control]))
+        tabsMenu.addItem(item("上一个标签页", #selector(previousTabAction(_:)), "\t", modifiers: [.control, .shift]))
+        tabsMenu.addItem(NSMenuItem.separator())
+        for number in 1...9 {
+            let entry = item("标签页 \(number)", #selector(selectTabNumberAction(_:)), "\(number)")
+            entry.tag = number
+            tabsMenu.addItem(entry)
+        }
+        tabsItem.submenu = tabsMenu
+        viewMenu.addItem(tabsItem)
+
         let languageItem = NSMenuItem()
         main.addItem(languageItem)
         let languageMenu = NSMenu(title: "语言")
@@ -278,6 +291,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func saveAction(_ sender: Any?) { currentController?.saveAction(sender) }
     @objc private func saveAsAction(_ sender: Any?) { currentController?.saveAsAction(sender) }
     @objc private func closeTabAction(_ sender: Any?) { currentController?.closeCurrentTab() }
+    @objc private func nextTabAction(_ sender: Any?) { currentController?.selectNextTab() }
+    @objc private func previousTabAction(_ sender: Any?) { currentController?.selectPreviousTab() }
+    @objc private func selectTabNumberAction(_ sender: NSMenuItem) { currentController?.selectTab(at: sender.tag - 1) }
     @objc private func printAction(_ sender: Any?) { currentController?.printAction(sender) }
     @objc private func showFindAction(_ sender: Any?) { currentController?.showFindAction(sender) }
     @objc private func showReplaceAction(_ sender: Any?) { currentController?.showReplaceAction(sender) }
@@ -348,6 +364,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.informativeText = """
         ⌘N 新建    ⌘O 打开    ⌘S 保存
         ⌘F 查找    ⌥⌘F 替换    F3 / ⇧F3 下一个 / 上一个
+        ⌃Tab 下一个标签    ⇧⌃Tab 上一个标签    ⌘1…9 切换标签
         ⌘G 转到行    ⇧⌘U 大写    ⌘U 小写    ⌘/ 切换注释
         ⌘D 复制行    ⇧⌘K 删除行    ⌘J 合并行
         ⌘⇧A 列块模式    Option+拖动 矩形选择

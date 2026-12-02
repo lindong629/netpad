@@ -322,6 +322,24 @@ def test_theme_and_tabs(win: MainWindow, tmp: str) -> None:
     check("标签关闭按钮可关闭", win.tabs.count() == before - 1, f"{before}->{win.tabs.count()}")
 
 
+def test_tab_shortcuts(win: MainWindow) -> None:
+    base = win.tabs.count()
+    win.new_file(); win.new_file()
+    QApplication.processEvents()
+    win.tabs.setCurrentIndex(base)
+    check("Ctrl+Tab 切换到下一个标签", win.act_next_tab.shortcut().toString().lower() == "ctrl+tab",
+          win.act_next_tab.shortcut().toString())
+    win.act_next_tab.trigger(); QApplication.processEvents()
+    check("下一个标签动作生效", win.tabs.currentIndex() == base + 1, str(win.tabs.currentIndex()))
+    win.act_tab_numbers[2].trigger(); QApplication.processEvents()
+    check("Ctrl+3 对应第三个标签", win.tabs.currentIndex() == base + 2, str(win.tabs.currentIndex()))
+    win.act_tab_numbers[0].trigger(); QApplication.processEvents()
+    check("Ctrl+1 对应第一个标签", win.tabs.currentIndex() == base, str(win.tabs.currentIndex()))
+    check("Ctrl+数字快捷键为应用级", win.act_tab_numbers[0].shortcutContext() == Qt.ShortcutContext.ApplicationShortcut,
+          str(win.act_tab_numbers[0].shortcutContext()))
+    win.close_tab(base + 2); win.close_tab(base + 1)
+
+
 def test_about_and_version(win: MainWindow) -> None:
     html = win.about_text()
     check("关于窗口版本与程序一致", f"当前版本：{__version__}" in html, html)
@@ -500,7 +518,7 @@ def main() -> int:
     win.open_path("samples/cisco-core.cfg")
     for fn, args in ((test_find_panel_layout,(win,)),(test_find_modes,(win,)),
                      (test_editor_extras,(win,)),(test_drop_caret_append,(win,tmp)),(test_tab_context_menu,(win,tmp)),(test_theme_and_tabs,(win,tmp)),
-                     (test_about_and_version,(win,)),(test_settings_dialog,(win,)),(test_menus_and_actions,(win,)),(test_multiline_paste,(win,)),(test_case_conversion,(win,)),(test_network_language,(win,)),(test_shell_highlight,(win,)),(test_json_format,(win,))):
+                     (test_about_and_version,(win,)),(test_settings_dialog,(win,)),(test_menus_and_actions,(win,)),(test_multiline_paste,(win,)),(test_case_conversion,(win,)),(test_network_language,(win,)),(test_shell_highlight,(win,)),(test_json_format,(win,)),(test_tab_shortcuts,(win,))):
         print("RUN", fn.__name__, flush=True)
         fn(*args)
         print("DONE", fn.__name__, flush=True)

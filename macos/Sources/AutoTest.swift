@@ -178,6 +178,16 @@ enum AutoTest {
               FindBar.expandReplacementEscapes("$1\\n$2") == "$1\n$2",
               FindBar.expandReplacementEscapes("$1\\n$2"))
 
+        let lastTab = controller.tabView.numberOfTabViewItems - 1
+        controller.selectTab(at: lastTab)
+        check("Command+数字：切到最后一个标签",
+              controller.tabView.indexOfTabViewItem(controller.tabView.selectedTabViewItem ?? NSTabViewItem()) == lastTab,
+              "\(controller.tabView.numberOfTabViewItems)")
+        controller.selectNextTab()
+        check("Control+Tab：从最后一个回绕到第一个",
+              controller.tabView.indexOfTabViewItem(controller.tabView.selectedTabViewItem ?? NSTabViewItem()) == 0,
+              "\(controller.tabView.numberOfTabViewItems)")
+
         return out.joined(separator: "\n")
     }
 }
