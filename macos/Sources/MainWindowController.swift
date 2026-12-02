@@ -18,8 +18,9 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
     private let statusLine = NSTextField(labelWithString: "行 1，列 1")
     private let statusEncoding = NSTextField(labelWithString: "UTF-8")
     private let statusEnding = NSTextField(labelWithString: "LF")
-    private let statusLanguage = NSTextField(labelWithString: "纯文本")
+    private let statusLanguage = NSPopUpButton(frame: .zero, pullsDown: false)
     private let statusLength = NSTextField(labelWithString: "0 字符")
+    private let statusPath = NSTextField(labelWithString: "未命名")
     private var statusRightStack: NSStackView!
     private var panes: [EditorPane] = []
     private var languagePopup: NSPopUpButton?
@@ -102,18 +103,34 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
         statusBar.wantsLayer = true
         statusBar.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
 
-        for label in [statusLine, statusEncoding, statusEnding, statusLanguage, statusLength] {
+        for label in [statusLine, statusEncoding, statusEnding, statusLength, statusPath] {
             label.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
             label.textColor = .secondaryLabelColor
             label.setContentHuggingPriority(.required, for: .horizontal)
         }
+        statusLanguage.controlSize = .mini
+        statusLanguage.bezelStyle = .inline
+        statusLanguage.font = .systemFont(ofSize: 10.5)
+        statusLanguage.setContentHuggingPriority(.required, for: .horizontal)
+        statusLanguage.removeAllItems()
+        for language in Language.allCases {
+            statusLanguage.addItem(withTitle: language.displayName)
+            statusLanguage.lastItem?.representedObject = language.rawValue
+        }
+        statusLanguage.target = self
+        statusLanguage.action = #selector(statusLanguageChanged(_:))
+        statusPath.lineBreakMode = .byTruncatingMiddle
+        statusPath.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        statusPath.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        statusPath.maximumNumberOfLines = 1
         statusRightStack = NSStackView(views: [statusEncoding, statusEnding, statusLanguage, statusLength])
         statusRightStack.orientation = .horizontal
         statusRightStack.spacing = 14
         statusRightStack.setHuggingPriority(.required, for: .horizontal)
 
-        let leftStack = NSStackView(views: [statusLine])
+        let leftStack = NSStackView(views: [statusLine, statusPath])
         leftStack.orientation = .horizontal
+        leftStack.spacing = 14
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let row = NSStackView(views: [leftStack, spacer, statusRightStack])
@@ -187,7 +204,7 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
             item.label = "查找"
             item.view = toolbarButton("magnifyingglass", action: #selector(showFindAction(_:)), tip: "查找")
         case Self.languageID:
-            item.label = "语言"
+            item.label = "语法"
             let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 150, height: 26), pullsDown: false)
             popup.controlSize = .small
             popup.font = .systemFont(ofSize: 11)
@@ -237,7 +254,8 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
         pane.showLineNumbers = appDelegate?.showLineNumbers ?? true
         pane.onStateChange = { [weak self] in self?.paneStateChanged() }
         pane.onSelectionChange = { [weak self] in self?.updateStatus() }
-        pane.onDropFile = { [weak self] url in self?.openDroppedFile(url) }
+        pane.onDropFiles = { [weak self] urls in self?.openURLs(urls) }
+        pane.onContextMenuExtra = { [weak self] in self?.editorContextMenuItems() ?? [] }
         let item = NSTabViewItem(identifier: pane)
         item.label = pane.displayName
         item.view = pane.container
@@ -396,7 +414,8 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
             let state = panes[index]
             item.label = state.displayName + (state.isDirty ? " •" : "")
         }
-        window?.title = pane.url?.path ?? "NetPad — 未命名"
+        window?.title = pane.url?.lastPathComponent ?? "NetPad — 未命名"
+        window?.representedURL = pane.url
         window?.isDocumentEdited = pane.isDirty
         if let popup = languagePopup,
            let item = popup.itemArray.first(where: { ($0.representedObject as? String) == pane.language.rawValue }) {
@@ -417,8 +436,12 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
         statusLine.stringValue = "行 \(line)，列 \(column)"
         statusEncoding.stringValue = pane.encodingName
         statusEnding.stringValue = pane.lineEnding == "\r\n" ? "CRLF" : (pane.lineEnding == "\r" ? "CR" : "LF")
-        statusLanguage.stringValue = pane.language.displayName
+        if let item = statusLanguage.itemArray.first(where: { ($0.representedObject as? String) == pane.language.rawValue }) {
+            statusLanguage.select(item)
+        }
         statusLength.stringValue = "\((pane.textView.string as NSString).length) 字符"
+        statusPath.stringValue = pane.url?.path ?? "未命名"
+        statusPath.toolTip = pane.url?.path
     }
 
     // MARK: - 文件
@@ -591,6 +614,21 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
     @objc func findNextAction(_ sender: Any?) { findNext(backwards: false) }
     @objc func findPreviousAction(_ sender: Any?) { findNext(backwards: true) }
 
+    func editorContextMenuItems() -> [NSMenuItem] {
+        func make(_ title: String, _ action: Selector) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            return item
+        }
+        return [
+            make("在选中行末追加…", #selector(appendToLinesAction(_:))),
+            make("过滤选中行…", #selector(filterLinesAction(_:))),
+            make("反转选中行", #selector(reverseLinesAction(_:))),
+            make("转为大写", #selector(uppercaseAction(_:))),
+            make("转为小写", #selector(lowercaseAction(_:)))
+        ]
+    }
+
     func currentFindCount() -> Int {
         guard let pane = currentPane, !findBar.query.isEmpty else { return 0 }
         let text = pane.textView.string
@@ -684,6 +722,14 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
     }
 
     // MARK: - 语言 / 视图
+
+    @objc private func statusLanguageChanged(_ sender: NSPopUpButton) {
+        guard let raw = sender.selectedItem?.representedObject as? String,
+              let language = Language(rawValue: raw),
+              let pane = currentPane else { return }
+        pane.setLanguage(language, force: true)
+        paneStateChanged()
+    }
 
     @objc private func languageChanged(_ sender: NSPopUpButton) {
         guard let raw = sender.selectedItem?.representedObject as? String,

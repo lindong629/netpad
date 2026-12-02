@@ -176,6 +176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         editMenu.addItem(item("转为大写", #selector(uppercaseAction(_:)), "U"))
         editMenu.addItem(item("转为小写", #selector(lowercaseAction(_:)), "u"))
         editMenu.addItem(item("首字母大写", #selector(titleCaseAction(_:)), ""))
+        editMenu.addItem(item("在选中行末追加…", #selector(appendToLinesAction(_:)), ""))
         editMenu.addItem(item("切换行注释", #selector(toggleCommentAction(_:)), "/"))
 
         let viewItem = NSMenuItem()
@@ -231,7 +232,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         toolsMenu.addItem(item("删除空行", #selector(removeEmptyLinesAction(_:)), "4"))
         toolsMenu.addItem(item("去除行尾空白", #selector(trimTrailingAction(_:)), "T"))
         toolsMenu.addItem(item("添加行号…", #selector(addLineNumbersAction(_:)), ""))
-        toolsMenu.addItem(item("行末追加…", #selector(appendToLinesAction(_:)), "E"))
+
         toolsMenu.addItem(item("添加前缀 / 后缀…", #selector(addAffixAction(_:)), ""))
         toolsMenu.addItem(item("过滤行…", #selector(filterLinesAction(_:)), ""))
         toolsMenu.addItem(item("反转行", #selector(reverseLinesAction(_:)), ""))

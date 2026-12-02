@@ -29,6 +29,7 @@ final class EditorPane: NSObject, NSTextViewDelegate {
     private var isLoading = false
 
     var url: URL?
+    private var savedText = ""
     var encoding: String.Encoding = .utf8
     var encodingName = "UTF-8"
     var lineEnding = "\n"
@@ -38,7 +39,8 @@ final class EditorPane: NSObject, NSTextViewDelegate {
     }
     var onStateChange: (() -> Void)?
     var onSelectionChange: (() -> Void)?
-    var onDropFile: ((URL) -> Void)?
+    var onDropFiles: (([URL]) -> Void)?
+    var onContextMenuExtra: (() -> [NSMenuItem])?
     var tabWidth = 4
     var showLineNumbers = true {
         didSet {
@@ -113,7 +115,8 @@ final class EditorPane: NSObject, NSTextViewDelegate {
             self?.onSelectionChange?()
         }
         textView.onScroll = { [weak self] in self?.ruler.needsDisplay = true }
-        textView.onDropFile = { [weak self] url in self?.onDropFile?(url) }
+        textView.onDropFiles = { [weak self] urls in self?.onDropFiles?(urls) }
+        textView.contextMenuExtra = { [weak self] in self?.onContextMenuExtra?() ?? [] }
         NotificationCenter.default.addObserver(
             self, selector: #selector(scrollChanged),
             name: NSView.boundsDidChangeNotification, object: scrollView.contentView
@@ -209,7 +212,7 @@ final class EditorPane: NSObject, NSTextViewDelegate {
     private func textChanged() {
         guard !isLoading else { return }
         textView.rebuildLineIndex()
-        isDirty = true
+        isDirty = textView.string != savedText
         scheduleHighlight()
         ruler.needsDisplay = true
         onStateChange?()
@@ -241,6 +244,7 @@ final class EditorPane: NSObject, NSTextViewDelegate {
         textView.setSelectedRange(NSRange(location: 0, length: 0))
         scrollView.contentView.scroll(to: .zero)
         isLoading = false
+        savedText = normalized
         isDirty = false
         if let st = textView.textStorage, st.length > 0 {
             st.addAttributes([
@@ -259,6 +263,7 @@ final class EditorPane: NSObject, NSTextViewDelegate {
         let output = textView.string.replacingOccurrences(of: "\n", with: lineEnding)
         let data = try DocumentCodec.encode(output, encoding: encoding)
         try data.write(to: url, options: .atomic)
+        savedText = textView.string
         isDirty = false
         onStateChange?()
     }

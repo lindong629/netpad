@@ -103,6 +103,16 @@ enum AutoTest {
         pane.textView.paste(nil)
         check("列选区粘贴四行", pane.textView.string == "A\nB\nC\nD", pane.textView.string)
 
+        // 脏标记：编辑后变脏，撤销回原文后恢复干净
+        let dirtyURL = URL(fileURLWithPath: "/tmp/netpad_dirty_test.txt")
+        try? "abc\n".write(to: dirtyURL, atomically: true, encoding: .utf8)
+        let dirtyPane = controller.newTab(url: dirtyURL)
+        dirtyPane.textView.setSelectedRange(NSRange(location: 1, length: 0))
+        dirtyPane.textView.insertText("X")
+        check("编辑后标记为脏", dirtyPane.isDirty, "\(dirtyPane.isDirty)")
+        dirtyPane.textView.undoManager?.undo()
+        check("撤销后恢复干净", !dirtyPane.isDirty, "\(dirtyPane.isDirty)")
+
         // 文件拖入走同一入口
         let dropped = URL(fileURLWithPath: "/tmp/netpad_drop_test.cfg")
         try? "hostname DROP\n".write(to: dropped, atomically: true, encoding: .utf8)
@@ -116,6 +126,17 @@ enum AutoTest {
         let handled = dropPane.textView.performDragOperation(MockDraggingInfo(url: dropURL))
         check("拖放会话处理并打开文件", handled && controller.currentPane?.url?.path == dropURL.path,
               "\(handled) \(controller.currentPane?.url?.path ?? "nil")")
+
+        // 多文件拖放：一次拖入 2 个文件，第一个填入当前空标签，第二个新开标签
+        let multiPane = controller.newTab()
+        multiPane.textView.string = ""
+        let dropURL1 = URL(fileURLWithPath: "/tmp/netpad_multi_1.txt")
+        let dropURL2 = URL(fileURLWithPath: "/tmp/netpad_multi_2.txt")
+        try? "multi 1\n".write(to: dropURL1, atomically: true, encoding: .utf8)
+        try? "multi 2\n".write(to: dropURL2, atomically: true, encoding: .utf8)
+        let multiHandled = multiPane.textView.performDragOperation(MockDraggingInfo(urls: [dropURL1, dropURL2]))
+        check("多文件拖放打开两个", multiHandled && multiPane.url?.path == dropURL1.path && controller.currentPane?.url?.path == dropURL2.path,
+              "\(multiHandled) \(multiPane.url?.path ?? "nil") \(controller.currentPane?.url?.path ?? "nil")")
 
         // 标签右键菜单
         if let menu = controller.tabContextMenu(index: controller.tabView.numberOfTabViewItems - 1) {
@@ -168,11 +189,18 @@ final class MockDraggingInfo: NSObject, NSDraggingInfo {
     var animatesToDestination = false
     var numberOfValidItemsForDrop = 1
     var springLoadingHighlight: NSSpringLoadingHighlight { .none }
-    init(url: URL) {
+    convenience init(url: URL) { self.init(urls: [url]) }
+
+    init(urls: [URL]) {
         draggingPasteboard = NSPasteboard(name: NSPasteboard.Name("NetPadMockDrag-\(UUID().uuidString)"))
         super.init()
         draggingPasteboard.clearContents()
-        draggingPasteboard.setString(url.absoluteString, forType: .fileURL)
+        for url in urls {
+            let item = NSPasteboardItem()
+            item.setString(url.absoluteString, forType: .fileURL)
+            draggingPasteboard.writeObjects([item])
+        }
+        if urls.isEmpty { draggingPasteboard.setString("", forType: .fileURL) }
     }
     func slideDraggedImage(to screenPoint: NSPoint) {}
     override func namesOfPromisedFilesDropped(atDestination dropDestination: URL) -> [String]? { nil }

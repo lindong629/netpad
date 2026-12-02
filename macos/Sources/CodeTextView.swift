@@ -12,7 +12,10 @@ final class CodeTextView: NSTextView {
     var onTextChange: (() -> Void)?
     var onSelectionChange: (() -> Void)?
     var onScroll: (() -> Void)?
-    var onDropFile: ((URL) -> Void)?
+    /// 拖入一批文件时一次性交给窗口处理，避免只打开第一个。
+    var onDropFiles: (([URL]) -> Void)?
+    /// 在系统默认右键菜单后追加 NetPad 专属项。
+    var contextMenuExtra: (() -> [NSMenuItem])?
 
     private var rectAnchor: NSPoint?
     private var rectDragging = false
@@ -258,6 +261,11 @@ final class CodeTextView: NSTextView {
     }
 
     // MARK: - 多光标输入
+
+    override func didChangeText() {
+        super.didChangeText()
+        onTextChange?()
+    }
 
     override func insertText(_ insertString: Any) {
         guard selectedRanges.count > 1 || !extraCursors.isEmpty || mainVirtualColumn != nil else {
@@ -536,37 +544,50 @@ final class CodeTextView: NSTextView {
 
     // MARK: - 文件拖放
 
-    private func draggedFile(_ sender: NSDraggingInfo) -> URL? {
+    private func draggedFiles(_ sender: NSDraggingInfo) -> [URL] {
         let pasteboard = sender.draggingPasteboard
         if let urls = pasteboard.readObjects(forClasses: [NSURL.self],
                                               options: [.urlReadingFileURLsOnly: true]) as? [URL],
-           let first = urls.first {
-            return first
+           !urls.isEmpty {
+            return urls
         }
         if let value = pasteboard.string(forType: .fileURL),
            let url = URL(string: value), url.isFileURL {
-            return url
+            return [url]
         }
         if let value = pasteboard.propertyList(forType: .fileURL) as? String {
-            return URL(fileURLWithPath: value)
+            return [URL(fileURLWithPath: value)]
         }
-        return nil
+        return []
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        draggedFile(sender) != nil ? .copy : super.draggingEntered(sender)
+        !draggedFiles(sender).isEmpty ? .copy : super.draggingEntered(sender)
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        draggedFile(sender) != nil ? .copy : super.draggingUpdated(sender)
+        !draggedFiles(sender).isEmpty ? .copy : super.draggingUpdated(sender)
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        if let url = draggedFile(sender) {
-            onDropFile?(url)
+        let urls = draggedFiles(sender)
+        if !urls.isEmpty {
+            onDropFiles?(urls)
             return true
         }
         return super.performDragOperation(sender)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event) ?? NSMenu()
+        let extras = contextMenuExtra?() ?? []
+        guard !extras.isEmpty else { return menu }
+        // NetPad 专属项放在最上面，避免被系统“查询/翻译”等长菜单压到最底部。
+        for (index, item) in extras.enumerated() {
+            menu.insertItem(item, at: index)
+        }
+        if !menu.items.isEmpty { menu.insertItem(.separator(), at: extras.count) }
+        return menu
     }
 
     override func scrollWheel(with event: NSEvent) {

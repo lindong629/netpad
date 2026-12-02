@@ -82,8 +82,9 @@ final class TabChipView: NSView {
     var isSelected = false {
         didSet {
             needsDisplay = true
-            label.textColor = isSelected ? .labelColor : .secondaryLabelColor
+            label.textColor = isSelected ? .white : .labelColor
             label.font = .systemFont(ofSize: 12, weight: isSelected ? .medium : .regular)
+            close.contentTintColor = isSelected ? .white : .secondaryLabelColor
         }
     }
 
@@ -152,13 +153,13 @@ final class TabChipView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
         if isSelected {
-            NSColor.controlAccentColor.withAlphaComponent(0.16).setFill()
+            NSColor.controlAccentColor.setFill()
             path.fill()
-            NSColor.controlAccentColor.withAlphaComponent(0.65).setStroke()
+            NSColor.controlAccentColor.setStroke()
         } else {
-            NSColor.separatorColor.withAlphaComponent(0.25).setFill()
+            NSColor.controlBackgroundColor.setFill()
             path.fill()
-            NSColor.separatorColor.withAlphaComponent(0.5).setStroke()
+            NSColor.separatorColor.withAlphaComponent(0.65).setStroke()
         }
         path.stroke()
     }
