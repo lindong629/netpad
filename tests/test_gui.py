@@ -331,13 +331,15 @@ def test_tab_shortcuts(win: MainWindow) -> None:
           win.act_next_tab.shortcut().toString())
     win.act_next_tab.trigger(); QApplication.processEvents()
     check("下一个标签动作生效", win.tabs.currentIndex() == base + 1, str(win.tabs.currentIndex()))
+    win.tabs.setCurrentIndex(0)
     win.act_tab_numbers[2].trigger(); QApplication.processEvents()
-    check("Ctrl+3 对应第三个标签", win.tabs.currentIndex() == base + 2, str(win.tabs.currentIndex()))
+    check("Ctrl+3 对应第三个标签", win.tabs.currentIndex() == 2, str(win.tabs.currentIndex()))
     win.act_tab_numbers[0].trigger(); QApplication.processEvents()
-    check("Ctrl+1 对应第一个标签", win.tabs.currentIndex() == base, str(win.tabs.currentIndex()))
+    check("Ctrl+1 对应第一个标签", win.tabs.currentIndex() == 0, str(win.tabs.currentIndex()))
     check("Ctrl+数字快捷键为应用级", win.act_tab_numbers[0].shortcutContext() == Qt.ShortcutContext.ApplicationShortcut,
           str(win.act_tab_numbers[0].shortcutContext()))
-    win.close_tab(base + 2); win.close_tab(base + 1)
+    while win.tabs.count() > base:
+        win.close_tab(win.tabs.count() - 1)
 
 
 def test_about_and_version(win: MainWindow) -> None:
