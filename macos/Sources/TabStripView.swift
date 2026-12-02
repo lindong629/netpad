@@ -153,9 +153,11 @@ final class TabChipView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
         if isSelected {
-            NSColor.controlAccentColor.setFill()
+            // 固定品牌蓝，避免窗口失焦时被系统降为灰色
+            let accent = NSColor(srgbRed: 52.0 / 255.0, green: 120.0 / 255.0, blue: 246.0 / 255.0, alpha: 1)
+            accent.setFill()
             path.fill()
-            NSColor.controlAccentColor.setStroke()
+            accent.setStroke()
         } else {
             NSColor.controlBackgroundColor.setFill()
             path.fill()
