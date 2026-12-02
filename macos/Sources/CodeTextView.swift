@@ -243,10 +243,23 @@ final class CodeTextView: NSTextView {
         let index = characterIndexForInsertion(at: point)
         let line = lineIndex.lineNumber(at: index) - 1
         let lineRange = lineIndex.lineRange(forLine: line)
-        let target = indexAndPad(forColumn: visualColumn(atX: point.x), lineRange: lineRange)
-        guard target.index != selectedRange().location else { return }
-        if !extraCursors.contains(target.index) { extraCursors.append(target.index) }
-        if target.pad > 0 { extraColumns[target.index] = visualColumn(atX: point.x) }
+        let column = visualColumn(atX: point.x)
+        let target = indexAndPad(forColumn: column, lineRange: lineRange)
+        if target.index == selectedRange().location {
+            // 主光标已经在该行末时，Option 点击空白区要停在点击列，而不是退回行末。
+            if target.pad > 0 {
+                mainVirtualColumn = column
+                needsDisplay = true
+            }
+            return
+        }
+        if let existing = extraCursors.firstIndex(of: target.index) {
+            if target.pad > 0 { extraColumns[extraCursors[existing]] = column }
+            needsDisplay = true
+            return
+        }
+        extraCursors.append(target.index)
+        if target.pad > 0 { extraColumns[target.index] = column }
         mainVirtualColumn = nil
         needsDisplay = true
     }
@@ -468,23 +481,48 @@ final class CodeTextView: NSTextView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        guard !extraCursors.isEmpty, let layoutManager, let textContainer else { return }
-        NSColor.controlAccentColor.withAlphaComponent(0.9).setFill()
+        guard let layoutManager, let textContainer else { return }
+        let total = (string as NSString).length
         let glyphCount = layoutManager.numberOfGlyphs
-        for pos in extraCursors {
-            let glyph = layoutManager.glyphIndexForCharacter(at: min(max(0, pos), (string as NSString).length))
-            var rect: NSRect
-            if glyph < glyphCount {
-                rect = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer)
-            } else if glyphCount > 0 {
-                let last = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyphCount - 1, length: 1), in: textContainer)
-                rect = NSRect(x: last.maxX, y: last.minY, width: 1, height: last.height)
+
+        func caretRect(at location: Int, virtualColumn: Int?) -> NSRect {
+            let safeLocation = min(max(0, location), total)
+            let glyph = layoutManager.glyphIndexForCharacter(at: safeLocation)
+            let fragGlyph = min(max(0, glyph), max(0, glyphCount - 1))
+            let fragment: NSRect
+            if glyphCount > 0 {
+                fragment = layoutManager.lineFragmentRect(forGlyphAt: fragGlyph, effectiveRange: nil)
             } else {
-                rect = NSRect(x: 0, y: 0, width: 1, height: font?.pointSize ?? 13)
+                fragment = NSRect(x: 0, y: 0, width: 1, height: font?.pointSize ?? 13)
             }
-            let caret = NSRect(x: rect.minX + textContainerInset.width, y: rect.minY + textContainerInset.height, width: 1.5, height: max(13, rect.height))
-            caret.fill()
+            let x: CGFloat
+            if let column = virtualColumn {
+                x = textContainerOrigin.x + CGFloat(column) * charWidth()
+            } else if glyph < glyphCount {
+                x = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer).minX + textContainerOrigin.x
+            } else {
+                x = textContainerOrigin.x
+            }
+            return NSRect(x: x, y: fragment.minY + textContainerOrigin.y,
+                          width: 1.5, height: max(13, fragment.height))
         }
+
+        // 虚拟列：系统插入点会画在行末，这里隐藏它，改画在鼠标点击的列位置。
+        if let column = mainVirtualColumn, selectedRange().length == 0 {
+            insertionPointColor.setFill()
+            caretRect(at: selectedRange().location, virtualColumn: column).fill()
+        }
+        if !extraCursors.isEmpty {
+            NSColor.controlAccentColor.withAlphaComponent(0.9).setFill()
+            for pos in extraCursors {
+                caretRect(at: pos, virtualColumn: extraColumns[pos]).fill()
+            }
+        }
+    }
+
+    override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
+        if mainVirtualColumn != nil, selectedRange().length == 0 { return }
+        super.drawInsertionPoint(in: rect, color: color, turnedOn: flag)
     }
 
     private var hasMultiCursors: Bool {
