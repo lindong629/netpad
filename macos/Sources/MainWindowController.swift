@@ -27,6 +27,7 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
     private var columnButton: NSButton?
     private var wrapButton: NSButton?
     private weak var appDelegate: AppDelegate?
+    private weak var activeFilePanel: NSSavePanel?
 
     var currentPane: EditorPane? {
         guard let item = tabView.selectedTabViewItem else { return panes.first }
@@ -469,12 +470,47 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
 
     @objc func newTabAction(_ sender: Any?) { _ = newTab() }
 
+    /// 统一弹出文件面板：先激活应用并让主窗口成为 key window，
+    /// 避免应用处于后台时弹出的面板永远拿不到键盘焦点（表现为“卡死”）。
+    /// 同一时间只允许一个面板存在，重复触发时把已有面板拉到前面。
+    private func present(_ panel: NSSavePanel, completion: @escaping (NSApplication.ModalResponse) -> Void) {
+        if activeFilePanel != nil {
+            // 已有面板在显示：直接忽略，任何激活/置前操作都会结束模态会话。
+            return
+        }
+        guard let window else { return }
+        activeFilePanel = panel
+        panel.directoryURL = panel.directoryURL ?? Self.lastDirectory()
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        panel.begin { [weak self] response in
+            self?.activeFilePanel = nil
+            if response == .OK, let url = panel.url {
+                UserDefaults.standard.set(url.deletingLastPathComponent().path, forKey: "NetPadLastDirectory")
+            }
+            completion(response)
+        }
+    }
+
+    /// 上次保存/打开的目录；没有记录时落到桌面或用户主目录，避免默认到只读的根卷。
+    private static func lastDirectory() -> URL? {
+        let fm = FileManager.default
+        if let path = UserDefaults.standard.string(forKey: "NetPadLastDirectory"),
+           fm.fileExists(atPath: path) {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        let desktop = fm.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
+        if fm.fileExists(atPath: desktop.path) { return desktop }
+        return fm.homeDirectoryForCurrentUser
+    }
+
     @objc func openAction(_ sender: Any?) {
+        guard activeFilePanel == nil else { return }
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = true
-        panel.beginSheetModal(for: window!) { [weak self] response in
+        present(panel) { [weak self] response in
             guard response == .OK else { return }
             self?.openURLs(panel.urls)
         }
@@ -492,12 +528,12 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
     }
 
     @objc func saveAction(_ sender: Any?) {
-        guard let pane = currentPane else { return }
+        guard activeFilePanel == nil, let pane = currentPane else { return }
         _ = save(pane: pane, saveAs: false)
     }
 
     @objc func saveAsAction(_ sender: Any?) {
-        guard let pane = currentPane else { return }
+        guard activeFilePanel == nil, let pane = currentPane else { return }
         _ = save(pane: pane, saveAs: true)
     }
 
@@ -507,7 +543,8 @@ final class MainWindowController: NSWindowController, NSTabViewDelegate, NSToolb
             let panel = NSSavePanel()
             panel.canCreateDirectories = true
             panel.nameFieldStringValue = pane.url?.lastPathComponent ?? "未命名.txt"
-            panel.beginSheetModal(for: window!) { [weak self] response in
+            if let dir = pane.url?.deletingLastPathComponent() { panel.directoryURL = dir }
+            present(panel) { [weak self] response in
                 guard response == .OK, let url = panel.url else { return }
                 do {
                     try pane.save(to: url)

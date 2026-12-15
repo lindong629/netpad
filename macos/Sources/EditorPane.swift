@@ -259,10 +259,10 @@ final class EditorPane: NSObject, NSTextViewDelegate {
     }
 
     func save(to url: URL) throws {
-        self.url = url
         let output = textView.string.replacingOccurrences(of: "\n", with: lineEnding)
         let data = try DocumentCodec.encode(output, encoding: encoding)
         try data.write(to: url, options: .atomic)
+        self.url = url
         savedText = textView.string
         isDirty = false
         onStateChange?()

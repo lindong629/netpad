@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         loadPreferences()
         buildMenus()
+        installModalShortcutGuard()
         let controller = MainWindowController(appDelegate: self)
         controllers.append(controller)
         controller.showWindow(nil)
@@ -282,6 +283,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.keyEquivalentModifierMask = modifiers
         if !useResponder { item.target = self }
         return item
+    }
+
+    // MARK: - 快捷键守卫
+
+    /// 文件面板（保存/打开）显示时，吞掉会触发菜单命令的组合键。
+    /// 否则在面板里再按一次 ⌘S 会让面板失去输入焦点，看起来像“卡死”。
+    private func installModalShortcutGuard() {
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard NSApp.modalWindow != nil, event.modifierFlags.contains(.command) else { return event }
+            let blocked: Set<String> = ["s", "o", "n", "w", "q", "p"]
+            if let chars = event.charactersIgnoringModifiers?.lowercased(), blocked.contains(chars) {
+                return nil
+            }
+            return event
+        }
+    }
+
+    // MARK: - 菜单校验
+
+    /// 文件面板（保存/打开）以应用模态方式显示时，禁用所有菜单项，
+    /// 否则在面板里按 ⌘S 之类的快捷键会结束模态会话、把按键漏进正文。
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        NSApp.modalWindow == nil
     }
 
     // MARK: - 转发动作
