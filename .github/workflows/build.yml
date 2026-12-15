@@ -122,9 +122,15 @@ jobs:
           name: NetPad ${{ github.ref_name }}
           tag_name: ${{ github.ref_name }}
           body: |
-            NetPad 跨平台成品：
+            NetPad 0.9.20 跨平台成品：
             - Windows x64：单文件 `NetPad.exe`，下载后双击运行
             - macOS：原生 Swift + AppKit 版，zip 内含 `NetPad.app`，未使用开发者证书签名，首次打开如被拦截请右键选择“打开”
+
+            **本版修复（macOS）：**
+            - 保存对话框在应用处于后台弹出时拿不到键盘焦点，表现为整个对话框“卡死”、无法输入也无法点击
+            - 连续按 ⌘S 会叠加第二个保存面板并把界面锁死；现在同一时间只允许一个文件面板
+            - 保存失败（如写入只读位置）不再错误记住文件路径，下次保存仍会正常弹出面板
+            - 默认保存位置改为上次使用的目录，没有记录时落到桌面，避免默认进入只读宗卷
           files: |
             release/NetPad-Windows-x64/NetPad.exe
             release/NetPad-macOS/NetPad-macOS-*.zip
